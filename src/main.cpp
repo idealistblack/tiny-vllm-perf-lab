@@ -712,6 +712,10 @@ int main(int argc, char *argv[])
     __nv_bfloat16 *v_proj_batched_buffer;
     cudaMalloc(&v_proj_batched_buffer, BATCH_SIZE * sizeof(__nv_bfloat16) * KV_DIM);
 
+    // 所有层复用 Split-KV 的 FP32 局部状态，不在解码循环中分配。
+    float *attention_partials;
+    cudaMalloc(&attention_partials, BATCH_SIZE * NUM_Q_HEADS * ATTENTION_KV_SPLITS * ATTENTION_PARTIAL_SIZE * sizeof(float));
+
     for (int slot = 0; slot < is_slot_free.size() && !queue.empty(); ++slot)
     {
         if (!is_slot_free[slot])
@@ -901,7 +905,7 @@ int main(int argc, char *argv[])
             // synchronize block table on cpu with block table on gpu (for attention)
             cudaMemcpy(block_table_gpu, block_table.data(), MAX_SEQUENCES * N_LAYERS * MAX_BLOCKS_PER_SEQ * sizeof(int), cudaMemcpyHostToDevice);
 
-            pagedAttention(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, buf_2048_1);
+            pagedAttention(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, buf_2048_1, attention_partials);
 
             o_proj = buf_2048_2;
             // (1, 2048) * (2048, 2048) -> (1, 2048)
@@ -1053,5 +1057,6 @@ int main(int argc, char *argv[])
     std::cout << "\nOk bye!\n";
     cublasDestroy(cublas_handle);
     cudaDeviceSynchronize();
+    cudaFree(attention_partials);
     return 0;
 }

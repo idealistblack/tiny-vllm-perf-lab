@@ -25,4 +25,6 @@ void ropeDecode(__nv_bfloat16 *q, __nv_bfloat16 *k, int position_in_sequence);
 void softmaxDecode(__nv_bfloat16 *input, int seq_len);
 
 // pagedattn
-void pagedAttention(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __nv_bfloat16 *output);
+constexpr int ATTENTION_KV_SPLITS = 4;
+constexpr int ATTENTION_PARTIAL_SIZE = 64 + 2; // FP32 累加向量、最大值和分母
+void pagedAttention(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __nv_bfloat16 *output, float *partials);

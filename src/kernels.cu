@@ -445,72 +445,191 @@ void softmaxDecode(__nv_bfloat16 *input, int seq_len)
 #endif
 }
 
-// inside a single particular thread that processes a single position of particular Q head for a particular sequence, for particular layer
-__global__ void pagedAttentionKernel(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __nv_bfloat16 *output)
+// 每个 KV 分段由一个 block 的四个 warp 协作处理，仅写入局部状态。
+__global__ void pagedAttentionKernel(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, float *partials)
 {
-    __shared__ float dot_products[2];
-    int active_slot = blockIdx.x; // active_slot == seq_id
+    static_assert(HEAD_DIM == 64, "pagedAttentionKernel requires HEAD_DIM == 64");
+    constexpr int NUM_WARPS = 4;
+    __shared__ float partial_max[NUM_WARPS];
+    __shared__ float partial_d[NUM_WARPS];
+    __shared__ float partial_acc[NUM_WARPS][HEAD_DIM];
+    int active_slot = blockIdx.x;
     int slot = gpu_active_slots[active_slot];
     int q_head_id = blockIdx.y;
-    int thread_id = threadIdx.x;
+    int thread_id = threadIdx.x % 32;
+    int warp_id = threadIdx.x / 32;
     int kv_head_idx = q_head_id / GQA_Q_TO_K_RATIO;
-    __nv_bfloat16 q = q_proj[active_slot * EMBEDDING_LENGTH + q_head_id * HEAD_DIM + thread_id];
+    int q_offset = active_slot * EMBEDDING_LENGTH + q_head_id * HEAD_DIM + thread_id;
+    float q0 = (float)q_proj[q_offset];
+    float q1 = (float)q_proj[q_offset + 32];
     int seq_len = gpu_seq_lens[active_slot];
     int num_blocks = (seq_len + BLOCK_SIZE - 1) / BLOCK_SIZE;
+    int blocks_per_split = (num_blocks + ATTENTION_KV_SPLITS - 1) / ATTENTION_KV_SPLITS;
+    int first_block = blockIdx.z * blocks_per_split;
+    int last_block = min(first_block + blocks_per_split, num_blocks);
 
-    // for online softmax https://courses.cs.washington.edu/courses/cse599m/23sp/notes/flashattn.pdf
     float current_max = -INFINITY;
-    float acc = 0.0f;
-    float d = 0.0f; // denominator, same name as in paper above
+    float acc0 = 0.0f;
+    float acc1 = 0.0f;
+    float d = 0.0f;
 
-    for (int logical_block_idx = 0; logical_block_idx < num_blocks; ++logical_block_idx)
+    for (int logical_block_idx = first_block; logical_block_idx < last_block; ++logical_block_idx)
     {
         int physical_block = block_table_gpu[slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + logical_block_idx];
         int tokens_in_block = min(seq_len - logical_block_idx * BLOCK_SIZE, BLOCK_SIZE);
-        for (int token = 0; token < tokens_in_block; ++token)
+        constexpr int TILE_TOKENS = 2;
+        constexpr int TILE_STRIDE = NUM_WARPS * TILE_TOKENS;
+        const __nv_bfloat16 *page_k = reinterpret_cast<const __nv_bfloat16 *>(reinterpret_cast<const char *>(kv_cache) + physical_block * BLOCK_BYTES) + kv_head_idx * HEAD_DIM + thread_id;
+        const __nv_bfloat16 *page_v = page_k + V_OFFSET / sizeof(__nv_bfloat16);
+        float k0[TILE_TOKENS], k1[TILE_TOKENS];
+        float v0[TILE_TOKENS], v1[TILE_TOKENS];
+        // 流水线预热：每个 warp 将首个 tile 的两个 token 装入寄存器。
+#pragma unroll
+        for (int i = 0; i < TILE_TOKENS; ++i)
         {
-            __nv_bfloat16 *k = (__nv_bfloat16 *)((char *)kv_cache + physical_block * BLOCK_BYTES + token * KV_DIM * sizeof(__nv_bfloat16) + kv_head_idx * HEAD_DIM * sizeof(__nv_bfloat16) + thread_id * sizeof(__nv_bfloat16));
-            __nv_bfloat16 *v = (__nv_bfloat16 *)((char *)kv_cache + physical_block * BLOCK_BYTES + V_OFFSET + token * KV_DIM * sizeof(__nv_bfloat16) + kv_head_idx * HEAD_DIM * sizeof(__nv_bfloat16) + thread_id * sizeof(__nv_bfloat16));
-            float qk = (float)q * (float)*k;
-            // tree reduction within current warp, thread 0 gets sum of all 32 elements within warp
-            // could be done with __syncthreads but accessing memory of other threads in warp is op
-            qk += __shfl_down_sync(WARP_FULL_MASK, qk, 16);
-            qk += __shfl_down_sync(WARP_FULL_MASK, qk, 8);
-            qk += __shfl_down_sync(WARP_FULL_MASK, qk, 4);
-            qk += __shfl_down_sync(WARP_FULL_MASK, qk, 2);
-            qk += __shfl_down_sync(WARP_FULL_MASK, qk, 1);
-            if (thread_id == 0)
+            int token = warp_id + i * NUM_WARPS;
+            if (token < tokens_in_block)
             {
-                dot_products[0] = qk;
+                int offset = token * KV_DIM;
+                k0[i] = (float)page_k[offset];
+                k1[i] = (float)page_k[offset + 32];
+                v0[i] = (float)page_v[offset];
+                v1[i] = (float)page_v[offset + 32];
             }
-            if (thread_id == 32)
+        }
+        for (int tile = 0; tile + warp_id < tokens_in_block; tile += TILE_STRIDE)
+        {
+            float next_k0[TILE_TOKENS], next_k1[TILE_TOKENS];
+            float next_v0[TILE_TOKENS], next_v1[TILE_TOKENS];
+            // 独立的下一 tile 加载先于当前 tile 的归约和指数运算发出。
+#pragma unroll
+            for (int i = 0; i < TILE_TOKENS; ++i)
             {
-                dot_products[1] = qk;
+                int token = tile + TILE_STRIDE + warp_id + i * NUM_WARPS;
+                if (token < tokens_in_block)
+                {
+                    int offset = token * KV_DIM;
+                    next_k0[i] = (float)page_k[offset];
+                    next_k1[i] = (float)page_k[offset + 32];
+                    next_v0[i] = (float)page_v[offset];
+                    next_v1[i] = (float)page_v[offset + 32];
+                }
             }
-            __syncthreads();
-            if (thread_id == 0)
+#pragma unroll
+            for (int i = 0; i < TILE_TOKENS; ++i)
             {
-                dot_products[0] = (dot_products[0] + dot_products[1]) / SQRT_HEAD_DIM;
+                int token = tile + warp_id + i * NUM_WARPS;
+                if (token < tokens_in_block)
+                {
+                    float qk = q0 * k0[i] + q1 * k1[i];
+                    qk += __shfl_down_sync(WARP_FULL_MASK, qk, 16);
+                    qk += __shfl_down_sync(WARP_FULL_MASK, qk, 8);
+                    qk += __shfl_down_sync(WARP_FULL_MASK, qk, 4);
+                    qk += __shfl_down_sync(WARP_FULL_MASK, qk, 2);
+                    qk += __shfl_down_sync(WARP_FULL_MASK, qk, 1);
+                    float dot_product = __shfl_sync(WARP_FULL_MASK, qk, 0) / SQRT_HEAD_DIM;
+                    float new_max = current_max;
+                    if (dot_product > current_max)
+                    {
+                        new_max = dot_product;
+                    }
+                    float correction_factor = expf(current_max - new_max);
+                    current_max = new_max;
+                    float exp_score = expf(dot_product - current_max);
+                    d = d * correction_factor + exp_score;
+                    acc0 = acc0 * correction_factor + exp_score * v0[i];
+                    acc1 = acc1 * correction_factor + exp_score * v1[i];
+                }
             }
-            __syncthreads();
-            float dot_product = dot_products[0];
-            // online softmax
-            float new_max = current_max;
-            if (dot_product > current_max)
+#pragma unroll
+            for (int i = 0; i < TILE_TOKENS; ++i)
             {
-                new_max = dot_product;
+                // 仅转交已加载的数据，最后一轮不读取未初始化的预取槽位。
+                if (tile + TILE_STRIDE + warp_id + i * NUM_WARPS < tokens_in_block)
+                {
+                    k0[i] = next_k0[i];
+                    k1[i] = next_k1[i];
+                    v0[i] = next_v0[i];
+                    v1[i] = next_v1[i];
+                }
             }
-            float correction_factor = expf(current_max - new_max);
-            current_max = new_max;
-            float exp_score = expf(dot_product - current_max);
-            d = d * correction_factor + exp_score;
-            acc = acc * correction_factor + exp_score * (float)*v;
         }
     }
-    output[active_slot * EMBEDDING_LENGTH + q_head_id * HEAD_DIM + thread_id] = acc / d;
+    partial_acc[warp_id][thread_id] = acc0;
+    partial_acc[warp_id][thread_id + 32] = acc1;
+    if (thread_id == 0)
+    {
+        partial_max[warp_id] = current_max;
+        partial_d[warp_id] = d;
+    }
+    // 同一分段的四个 warp 完成后，合并为未归一化的 FP32 状态。
+    __syncthreads();
+    if (warp_id == 0)
+    {
+        float merged_max = -INFINITY;
+        for (int w = 0; w < NUM_WARPS; ++w)
+        {
+            merged_max = fmaxf(merged_max, partial_max[w]);
+        }
+        float merged_d = 0.0f;
+        float merged_acc0 = 0.0f;
+        float merged_acc1 = 0.0f;
+        for (int w = 0; w < NUM_WARPS; ++w)
+        {
+            // 空分段不参与合并，避免对无有效 token 的状态做缩放。
+            if (partial_d[w] > 0.0f)
+            {
+                float scale = expf(partial_max[w] - merged_max);
+                merged_d += scale * partial_d[w];
+                merged_acc0 += scale * partial_acc[w][thread_id];
+                merged_acc1 += scale * partial_acc[w][thread_id + 32];
+            }
+        }
+        int partial_offset = ((active_slot * NUM_Q_HEADS + q_head_id) * ATTENTION_KV_SPLITS + blockIdx.z) * ATTENTION_PARTIAL_SIZE;
+        partials[partial_offset + thread_id] = merged_acc0;
+        partials[partial_offset + thread_id + 32] = merged_acc1;
+        if (thread_id == 0)
+        {
+            partials[partial_offset + HEAD_DIM] = merged_max;
+            partials[partial_offset + HEAD_DIM + 1] = merged_d;
+        }
+    }
 }
 
-void pagedAttention(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __nv_bfloat16 *output)
+// 同一 stream 中在所有分段完成后执行，此时才允许覆盖 Q 所在的输出缓冲区。
+__global__ void pagedAttentionReduceKernel(const float *partials, __nv_bfloat16 *output)
 {
-    pagedAttentionKernel<<<dim3(num_active_slots, NUM_Q_HEADS), HEAD_DIM>>>(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, output);
+    int lane = threadIdx.x;
+    int head = blockIdx.x * NUM_Q_HEADS + blockIdx.y;
+    int base = head * ATTENTION_KV_SPLITS * ATTENTION_PARTIAL_SIZE;
+    float merged_max = -INFINITY;
+    for (int split = 0; split < ATTENTION_KV_SPLITS; ++split)
+    {
+        merged_max = fmaxf(merged_max, partials[base + split * ATTENTION_PARTIAL_SIZE + HEAD_DIM]);
+    }
+    float merged_d = 0.0f;
+    float acc0 = 0.0f;
+    float acc1 = 0.0f;
+    for (int split = 0; split < ATTENTION_KV_SPLITS; ++split)
+    {
+        int offset = base + split * ATTENTION_PARTIAL_SIZE;
+        float d = partials[offset + HEAD_DIM + 1];
+        // 空分段的最大值为负无穷、分母为零，不参与缩放。
+        if (d > 0.0f)
+        {
+            float scale = expf(partials[offset + HEAD_DIM] - merged_max);
+            merged_d += scale * d;
+            acc0 += scale * partials[offset + lane];
+            acc1 += scale * partials[offset + lane + 32];
+        }
+    }
+    output[head * HEAD_DIM + lane] = acc0 / merged_d;
+    output[head * HEAD_DIM + lane + 32] = acc1 / merged_d;
+}
+
+void pagedAttention(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __nv_bfloat16 *output, float *partials)
+{
+    static_assert(ATTENTION_PARTIAL_SIZE == HEAD_DIM + 2, "Attention partial layout mismatch");
+    pagedAttentionKernel<<<dim3(num_active_slots, NUM_Q_HEADS, ATTENTION_KV_SPLITS), 128>>>(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, partials);
+    pagedAttentionReduceKernel<<<dim3(num_active_slots, NUM_Q_HEADS), 32>>>(partials, output);
 }
