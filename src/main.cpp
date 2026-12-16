@@ -869,8 +869,9 @@ int main(int argc, char *argv[])
             for (int slot = 0; slot < num_active_slots; ++slot)
             {
                 int active_slot = active_slots[slot];
-                ropeDecode(&q_proj[slot * EMBEDDING_LENGTH], current_prompt_len[active_slot], EMBEDDING_LENGTH);
-                ropeDecode(k_proj_batched_buffer + slot * KV_DIM, current_prompt_len[active_slot], KV_DIM);
+                ropeDecode(q_proj + slot * EMBEDDING_LENGTH,
+                           k_proj_batched_buffer + slot * KV_DIM,
+                           current_prompt_len[active_slot]);
             }
 
             // PagedAttn scatter k and v from a temp buffer, like in the prefill

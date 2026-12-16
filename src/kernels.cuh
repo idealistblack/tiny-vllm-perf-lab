@@ -21,7 +21,7 @@ void silu(__nv_bfloat16 *a, __nv_bfloat16 *b, int num_tokens);
 
 // decode
 void embeddingGatherDecode(int *gpu_last_tokens, int num_tokens, __nv_bfloat16 *output, __nv_bfloat16 *embed_tokens);
-void ropeDecode(__nv_bfloat16 *input, int position_in_sequence, int proj_dim);
+void ropeDecode(__nv_bfloat16 *q, __nv_bfloat16 *k, int position_in_sequence);
 void softmaxDecode(__nv_bfloat16 *input, int seq_len);
 
 // pagedattn

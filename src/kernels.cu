@@ -351,37 +351,35 @@ void embeddingGatherDecode(int *gpu_last_tokens, int num_tokens, __nv_bfloat16 *
 #endif
 }
 
-__global__ void ropeKernelDecode(__nv_bfloat16 *input, int position_in_sequence, int proj_dim)
+__global__ void ropeKernelDecode(__nv_bfloat16 *q, __nv_bfloat16 *k, int position_in_sequence,
+                                 const float *cos_table, const float *sin_table)
 {
+    __nv_bfloat16 *input = blockIdx.x == 0 ? q : k;
+    int proj_dim = blockIdx.x == 0 ? EMBEDDING_LENGTH : KV_DIM;
     if (threadIdx.x < proj_dim / 2)
     {
-        // 每个头的前后半区配对，保持现场计算旋转角的正弦和余弦。
         int half_dim = HEAD_DIM / 2;
         int head_idx = threadIdx.x / half_dim;
         int pair_idx = threadIdx.x % half_dim;
         int idx1 = head_idx * HEAD_DIM + pair_idx;
         int idx2 = idx1 + half_dim;
-        int double_i = 2 * pair_idx;
-        float theta = 1.0 / (pow(130000.0, ((float)double_i / HEAD_DIM)));
-        float angle = position_in_sequence * theta;
+        int table_idx = position_in_sequence * HEAD_DIM + 2 * pair_idx;
+        float c = cos_table[table_idx];
+        float s = sin_table[table_idx];
         __nv_bfloat16 prev_2i = input[idx1];
         __nv_bfloat16 prev_2i_1 = input[idx2];
-        input[idx1] = (__nv_bfloat16)((float)prev_2i * cos(angle) - (float)prev_2i_1 * sin(angle));
-        input[idx2] = (__nv_bfloat16)((float)prev_2i * sin(angle) + (float)prev_2i_1 * cos(angle));
+        input[idx1] = (__nv_bfloat16)((float)prev_2i * c - (float)prev_2i_1 * s);
+        input[idx2] = (__nv_bfloat16)((float)prev_2i * s + (float)prev_2i_1 * c);
     }
 }
 
-// 查询和键投影维度均为 2048，各使用 1024 个线程。
-void ropeDecode(__nv_bfloat16 *input, int position_in_sequence, int proj_dim)
+// 同一请求的 Q/K 分别由两个 block 处理，每个 block 使用 1024 个线程。
+void ropeDecode(__nv_bfloat16 *q, __nv_bfloat16 *k, int position_in_sequence)
 {
-    int num_threads = proj_dim / 2;
-    if (num_threads > 1024)
-    {
-        std::cout << "Can't launch more than 1024 threads per block, RoPE kernel not launched";
-        return;
-    }
-
-    ropeKernelDecode<<<1, num_threads>>>(input, position_in_sequence, proj_dim);
+    static_assert(EMBEDDING_LENGTH / 2 <= 1024 && KV_DIM / 2 <= 1024,
+                  "RoPE projection exceeds 1024 pairs");
+    ropeKernelDecode<<<2, 1024>>>(q, k, position_in_sequence,
+                                 d_cos_table, d_sin_table);
 #ifdef DEBUG
     cudaError error = cudaGetLastError();
     if (error != cudaError::cudaSuccess)
