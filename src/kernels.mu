@@ -1,9 +1,9 @@
-#include "cuda_to_hip.h"
-#include "kernels.cuh"
+#include "musa_compat.h"
+#include "kernels.muh"
 #include <iostream>
 #include <vector>
 
-// TODO perhaps share these between main.cpp and kernels.cu to not duplicate them?
+// TODO perhaps share these between main.cpp and kernels.mu to not duplicate them?
 
 constexpr int N_LAYERS = 24; // 固定适配 SmolLM2-1.7B
 constexpr int EMBEDDING_LENGTH = 2048;
@@ -14,7 +14,7 @@ constexpr int NUM_Q_HEADS = 32;
 constexpr int GQA_Q_TO_K_RATIO = 1;
 constexpr int MAX_SEQ_LEN = 2048; // TODO: make it tunable
 constexpr int BLOCK_SIZE = 16;    // TODO: tunable as well, defined the size of a single page in pagedattn
-constexpr int V_OFFSET = BLOCK_SIZE * KV_DIM * sizeof(__nv_bfloat16);
+constexpr int V_OFFSET = BLOCK_SIZE * KV_DIM * sizeof(__mt_bfloat16);
 constexpr int BLOCK_BYTES = V_OFFSET * 2;                    // * 2 because K and V
 constexpr int MAX_BLOCKS_PER_SEQ = MAX_SEQ_LEN / BLOCK_SIZE; // 2048 / 16 = 128
 
@@ -26,10 +26,10 @@ float *d_sin_table = nullptr; // [max_seq_len, head_dim]
 // prefill / shared
 
 // gpu_input_tokens - N tokens
-// gpu_input_embeds - N * sizeof(__nv_bfloat16) * 2048
+// gpu_input_embeds - N * sizeof(__mt_bfloat16) * 2048
 // embed_tokens - (100000+smth, 2048)
 // num_input_tokens - N (just N, not N tokens)
-__global__ void embeddingGatherKernel(int *gpu_input_tokens, __nv_bfloat16 *gpu_input_embeds, __nv_bfloat16 *embed_tokens, int num_input_tokens)
+__global__ void embeddingGatherKernel(int *gpu_input_tokens, __mt_bfloat16 *gpu_input_embeds, __mt_bfloat16 *embed_tokens, int num_input_tokens)
 {
     int workIndex = threadIdx.x + blockIdx.x * 2048;
     if (workIndex < num_input_tokens * 2048)
@@ -39,20 +39,20 @@ __global__ void embeddingGatherKernel(int *gpu_input_tokens, __nv_bfloat16 *gpu_
     }
 }
 
-void embeddingGather(int *gpu_input_tokens, __nv_bfloat16 *gpu_input_embeds, __nv_bfloat16 *embed_tokens, int num_input_tokens)
+void embeddingGather(int *gpu_input_tokens, __mt_bfloat16 *gpu_input_embeds, __mt_bfloat16 *embed_tokens, int num_input_tokens)
 {
     // even though embedding is 2048, I can only dispatch 1024 because it's max threads per block on my gpu
     embeddingGatherKernel<<<num_input_tokens, 1024>>>(gpu_input_tokens, gpu_input_embeds, embed_tokens, num_input_tokens);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
 
-__global__ void rmsNormKernel(__nv_bfloat16 *input, __nv_bfloat16 *output, __nv_bfloat16 *norm_weights, int num_tokens)
+__global__ void rmsNormKernel(__mt_bfloat16 *input, __mt_bfloat16 *output, __mt_bfloat16 *norm_weights, int num_tokens)
 {
     __shared__ float rms_vector[1024];
     int workIndex = threadIdx.x + blockIdx.x * 2048;
@@ -75,20 +75,20 @@ __global__ void rmsNormKernel(__nv_bfloat16 *input, __nv_bfloat16 *output, __nv_
         }
         __syncthreads();
         // <(^-^)>
-        output[workIndex] = (__nv_bfloat16)(((float)input[workIndex] / rms_vector[0]) * (float)norm_weights[threadIdx.x]);
-        output[workIndex + 1024] = (__nv_bfloat16)(((float)input[workIndex + 1024] / rms_vector[0]) * (float)norm_weights[threadIdx.x + 1024]);
+        output[workIndex] = (__mt_bfloat16)(((float)input[workIndex] / rms_vector[0]) * (float)norm_weights[threadIdx.x]);
+        output[workIndex + 1024] = (__mt_bfloat16)(((float)input[workIndex + 1024] / rms_vector[0]) * (float)norm_weights[threadIdx.x + 1024]);
     }
 }
 
 // (N, 2048) -> (N, 2048)
-void rmsNorm(__nv_bfloat16 *input, __nv_bfloat16 *output, __nv_bfloat16 *norm_weights, int num_tokens)
+void rmsNorm(__mt_bfloat16 *input, __mt_bfloat16 *output, __mt_bfloat16 *norm_weights, int num_tokens)
 {
     rmsNormKernel<<<num_tokens, 1024>>>(input, output, norm_weights, num_tokens);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
@@ -101,8 +101,8 @@ void init_rope_frequencies(int head_dim, int max_seq_len, float rope_theta)
     {
         inv_freq[i] = 1.0f / std::pow(rope_theta, (2.0f * i) / head_dim);
     }
-    cudaMalloc(&d_inv_freq, half_dim * sizeof(float));
-    cudaMemcpy(d_inv_freq, inv_freq.data(), half_dim * sizeof(float), cudaMemcpyHostToDevice);
+    musaMalloc(&d_inv_freq, half_dim * sizeof(float));
+    musaMemcpy(d_inv_freq, inv_freq.data(), half_dim * sizeof(float), musaMemcpyHostToDevice);
 
     std::vector<float> cos_table(max_seq_len * head_dim);
     std::vector<float> sin_table(max_seq_len * head_dim);
@@ -121,34 +121,34 @@ void init_rope_frequencies(int head_dim, int max_seq_len, float rope_theta)
         }
     }
 
-    cudaMalloc(&d_cos_table, max_seq_len * head_dim * sizeof(float));
-    cudaMalloc(&d_sin_table, max_seq_len * head_dim * sizeof(float));
-    cudaMemcpy(d_cos_table, cos_table.data(),
-               max_seq_len * head_dim * sizeof(float), cudaMemcpyHostToDevice);
-    cudaMemcpy(d_sin_table, sin_table.data(),
-               max_seq_len * head_dim * sizeof(float), cudaMemcpyHostToDevice);
+    musaMalloc(&d_cos_table, max_seq_len * head_dim * sizeof(float));
+    musaMalloc(&d_sin_table, max_seq_len * head_dim * sizeof(float));
+    musaMemcpy(d_cos_table, cos_table.data(),
+               max_seq_len * head_dim * sizeof(float), musaMemcpyHostToDevice);
+    musaMemcpy(d_sin_table, sin_table.data(),
+               max_seq_len * head_dim * sizeof(float), musaMemcpyHostToDevice);
 }
 
 void free_rope_frequencies(void)
 {
     if (d_inv_freq)
     {
-        cudaFree(d_inv_freq);
+        musaFree(d_inv_freq);
         d_inv_freq = nullptr;
     }
     if (d_cos_table)
     {
-        cudaFree(d_cos_table);
+        musaFree(d_cos_table);
         d_cos_table = nullptr;
     }
     if (d_sin_table)
     {
-        cudaFree(d_sin_table);
+        musaFree(d_sin_table);
         d_sin_table = nullptr;
     }
 }
 
-__global__ void ropeKernel_llama3(__nv_bfloat16 *input, int num_tokens, int proj_dim,
+__global__ void ropeKernel_llama3(__mt_bfloat16 *input, int num_tokens, int proj_dim,
                                   int head_dim, const float *cos_table, const float *sin_table)
 {
     int token_idx = blockIdx.x;
@@ -173,11 +173,11 @@ __global__ void ropeKernel_llama3(__nv_bfloat16 *input, int num_tokens, int proj
     float c = cos_table[table_idx];
     float s = sin_table[table_idx];
 
-    input[idx1] = (__nv_bfloat16)(x1 * c - x2 * s);
-    input[idx2] = (__nv_bfloat16)(x1 * s + x2 * c);
+    input[idx1] = (__mt_bfloat16)(x1 * c - x2 * s);
+    input[idx2] = (__mt_bfloat16)(x1 * s + x2 * c);
 }
 
-void rope(__nv_bfloat16 *input, int num_tokens, int proj_dim)
+void rope(__mt_bfloat16 *input, int num_tokens, int proj_dim)
 {
     int num_threads = proj_dim / 2;
     if (num_threads > 1024)
@@ -190,16 +190,16 @@ void rope(__nv_bfloat16 *input, int num_tokens, int proj_dim)
         input, num_tokens, proj_dim, HEAD_DIM, d_cos_table, d_sin_table);
 
 #ifdef DEBUG
-    cudaError_t error = cudaGetLastError();
-    if (error != cudaSuccess)
+    musaError_t error = musaGetLastError();
+    if (error != musaSuccess)
     {
-        std::cout << "CUDA error: " << cudaGetErrorString(error)
+        std::cout << "CUDA error: " << musaGetErrorString(error)
                   << " (code: " << error << ")" << std::endl;
     }
 #endif
 }
 
-__global__ void causalMaskKernel(__nv_bfloat16 *input, int num_tokens)
+__global__ void causalMaskKernel(__mt_bfloat16 *input, int num_tokens)
 {
     if (threadIdx.x + blockIdx.x * blockDim.x >= num_tokens * num_tokens * NUM_Q_HEADS)
     {
@@ -214,7 +214,7 @@ __global__ void causalMaskKernel(__nv_bfloat16 *input, int num_tokens)
     }
 }
 
-void causalMask(__nv_bfloat16 *input, int num_tokens)
+void causalMask(__mt_bfloat16 *input, int num_tokens)
 {
     if (num_tokens > 1024)
     {
@@ -224,15 +224,15 @@ void causalMask(__nv_bfloat16 *input, int num_tokens)
 
     causalMaskKernel<<<num_tokens * NUM_Q_HEADS, num_tokens>>>(input, num_tokens);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
 
-__global__ void softmaxKernel(__nv_bfloat16 *input, int num_tokens)
+__global__ void softmaxKernel(__mt_bfloat16 *input, int num_tokens)
 {
     __shared__ float m[1024]; // running max per tree node
     __shared__ float d[1024]; // running denominator (sum of exp) per tree node
@@ -267,13 +267,13 @@ __global__ void softmaxKernel(__nv_bfloat16 *input, int num_tokens)
         __syncthreads();
     }
 
-    input[workIndex] = (__nv_bfloat16)((d[0] > 0.0f && token != -HUGE_VALF)
+    input[workIndex] = (__mt_bfloat16)((d[0] > 0.0f && token != -HUGE_VALF)
                                           ? expf(token - m[0]) / d[0]
                                           : 0.0f);
 }
 
 // input are masked attention scores (NUM_Q_HEADS, num_tok, num_tok)
-void softmax(__nv_bfloat16 *input, int num_tokens)
+void softmax(__mt_bfloat16 *input, int num_tokens)
 {
     if (num_tokens > 1024)
     {
@@ -283,15 +283,15 @@ void softmax(__nv_bfloat16 *input, int num_tokens)
 
     softmaxKernel<<<num_tokens * NUM_Q_HEADS, num_tokens>>>(input, num_tokens);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
 
-__global__ void residualKernel(__nv_bfloat16 *input, __nv_bfloat16 *input_embeds)
+__global__ void residualKernel(__mt_bfloat16 *input, __mt_bfloat16 *input_embeds)
 {
     int workIndex = threadIdx.x + blockIdx.x * 2048;
     input[workIndex] = input[workIndex] + input_embeds[workIndex];
@@ -299,35 +299,35 @@ __global__ void residualKernel(__nv_bfloat16 *input, __nv_bfloat16 *input_embeds
 }
 
 // (num_tok, 2048) + (num_tok, 2048) -> (num_tok, 2048)
-void residualAdd(__nv_bfloat16 *input, __nv_bfloat16 *input_embeds, int num_tokens)
+void residualAdd(__mt_bfloat16 *input, __mt_bfloat16 *input_embeds, int num_tokens)
 {
     residualKernel<<<num_tokens, 1024>>>(input, input_embeds);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
 
-__global__ void siluKernel(__nv_bfloat16 *a, __nv_bfloat16 *b)
+__global__ void siluKernel(__mt_bfloat16 *a, __mt_bfloat16 *b)
 {
     int workIndex = threadIdx.x + blockIdx.x * 8192;
     for (int i = 0; i < 8192; i += 1024)
     {
-        a[workIndex + i] = (__nv_bfloat16)((float)a[workIndex + i] * (1 / (1 + expf(-(float)a[workIndex + i]))) * (float)b[workIndex + i]);
+        a[workIndex + i] = (__mt_bfloat16)((float)a[workIndex + i] * (1 / (1 + expf(-(float)a[workIndex + i]))) * (float)b[workIndex + i]);
     }
 }
 
 // in-place, overwriting a
-void silu(__nv_bfloat16 *a, __nv_bfloat16 *b, int num_tokens)
+void silu(__mt_bfloat16 *a, __mt_bfloat16 *b, int num_tokens)
 {
     siluKernel<<<num_tokens, 1024>>>(a, b);
 }
 
 // decode
-__global__ void embeddingGatherKernelDecode(int *gpu_last_tokens, int num_tokens, __nv_bfloat16 *output, __nv_bfloat16 *embed_tokens)
+__global__ void embeddingGatherKernelDecode(int *gpu_last_tokens, int num_tokens, __mt_bfloat16 *output, __mt_bfloat16 *embed_tokens)
 {
     int input_token = gpu_last_tokens[blockIdx.x];
     int workIndex = blockIdx.x * 2048 + threadIdx.x;
@@ -338,23 +338,23 @@ __global__ void embeddingGatherKernelDecode(int *gpu_last_tokens, int num_tokens
     }
 }
 
-void embeddingGatherDecode(int *gpu_last_tokens, int num_tokens, __nv_bfloat16 *output, __nv_bfloat16 *embed_tokens)
+void embeddingGatherDecode(int *gpu_last_tokens, int num_tokens, __mt_bfloat16 *output, __mt_bfloat16 *embed_tokens)
 {
     // even though embedding is 2048, I can only dispatch 1024 because it's max threads per block on my gpu
     embeddingGatherKernelDecode<<<num_tokens, 1024>>>(gpu_last_tokens, num_tokens, output, embed_tokens);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
 
-__global__ void ropeKernelDecode(__nv_bfloat16 *q, __nv_bfloat16 *k, int position_in_sequence,
+__global__ void ropeKernelDecode(__mt_bfloat16 *q, __mt_bfloat16 *k, int position_in_sequence,
                                  const float *cos_table, const float *sin_table)
 {
-    __nv_bfloat16 *input = blockIdx.x == 0 ? q : k;
+    __mt_bfloat16 *input = blockIdx.x == 0 ? q : k;
     int proj_dim = blockIdx.x == 0 ? EMBEDDING_LENGTH : KV_DIM;
     if (threadIdx.x < proj_dim / 2)
     {
@@ -366,31 +366,31 @@ __global__ void ropeKernelDecode(__nv_bfloat16 *q, __nv_bfloat16 *k, int positio
         int table_idx = position_in_sequence * HEAD_DIM + 2 * pair_idx;
         float c = cos_table[table_idx];
         float s = sin_table[table_idx];
-        __nv_bfloat16 prev_2i = input[idx1];
-        __nv_bfloat16 prev_2i_1 = input[idx2];
-        input[idx1] = (__nv_bfloat16)((float)prev_2i * c - (float)prev_2i_1 * s);
-        input[idx2] = (__nv_bfloat16)((float)prev_2i * s + (float)prev_2i_1 * c);
+        __mt_bfloat16 prev_2i = input[idx1];
+        __mt_bfloat16 prev_2i_1 = input[idx2];
+        input[idx1] = (__mt_bfloat16)((float)prev_2i * c - (float)prev_2i_1 * s);
+        input[idx2] = (__mt_bfloat16)((float)prev_2i * s + (float)prev_2i_1 * c);
     }
 }
 
 // 同一请求的 Q/K 分别由两个 block 处理，每个 block 使用 1024 个线程。
-void ropeDecode(__nv_bfloat16 *q, __nv_bfloat16 *k, int position_in_sequence)
+void ropeDecode(__mt_bfloat16 *q, __mt_bfloat16 *k, int position_in_sequence)
 {
     static_assert(EMBEDDING_LENGTH / 2 <= 1024 && KV_DIM / 2 <= 1024,
                   "RoPE projection exceeds 1024 pairs");
     ropeKernelDecode<<<2, 1024>>>(q, k, position_in_sequence,
                                  d_cos_table, d_sin_table);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
 
 // seq_len increases by 1 with every new token
-__global__ void softmaxKernelDecode(__nv_bfloat16 *input, int seq_len)
+__global__ void softmaxKernelDecode(__mt_bfloat16 *input, int seq_len)
 {
     __shared__ float m[1024];
     __shared__ float d[1024];
@@ -421,13 +421,13 @@ __global__ void softmaxKernelDecode(__nv_bfloat16 *input, int seq_len)
         __syncthreads();
     }
 
-    input[workIndex] = (__nv_bfloat16)((d[0] > 0.0f && token != -HUGE_VALF)
+    input[workIndex] = (__mt_bfloat16)((d[0] > 0.0f && token != -HUGE_VALF)
                                           ? expf(token - m[0]) / d[0]
                                           : 0.0f);
 }
 
 // input are masked attention scores (NUM_Q_HEADS, seq_len)
-void softmaxDecode(__nv_bfloat16 *input, int seq_len)
+void softmaxDecode(__mt_bfloat16 *input, int seq_len)
 {
     if (seq_len > 1024)
     {
@@ -437,16 +437,16 @@ void softmaxDecode(__nv_bfloat16 *input, int seq_len)
 
     softmaxKernelDecode<<<NUM_Q_HEADS, seq_len>>>(input, seq_len);
 #ifdef DEBUG
-    cudaError error = cudaGetLastError();
-    if (error != cudaError::cudaSuccess)
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
     {
-        std::cout << "CUDA last error: " << cudaGetLastError() << std::endl;
+        std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
 }
 
 // 每个 KV 分段由一个 block 的四个 warp 协作处理，仅写入局部状态。
-__global__ void pagedAttentionKernel(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, float *partials)
+__global__ void pagedAttentionKernel(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, float *partials)
 {
     static_assert(HEAD_DIM == 64, "pagedAttentionKernel requires HEAD_DIM == 64");
     constexpr int NUM_WARPS = 4;
@@ -479,8 +479,8 @@ __global__ void pagedAttentionKernel(int layer, int num_active_slots, __nv_bfloa
         int tokens_in_block = min(seq_len - logical_block_idx * BLOCK_SIZE, BLOCK_SIZE);
         constexpr int TILE_TOKENS = 2;
         constexpr int TILE_STRIDE = NUM_WARPS * TILE_TOKENS;
-        const __nv_bfloat16 *page_k = reinterpret_cast<const __nv_bfloat16 *>(reinterpret_cast<const char *>(kv_cache) + physical_block * BLOCK_BYTES) + kv_head_idx * HEAD_DIM + thread_id;
-        const __nv_bfloat16 *page_v = page_k + V_OFFSET / sizeof(__nv_bfloat16);
+        const __mt_bfloat16 *page_k = reinterpret_cast<const __mt_bfloat16 *>(reinterpret_cast<const char *>(kv_cache) + physical_block * BLOCK_BYTES) + kv_head_idx * HEAD_DIM + thread_id;
+        const __mt_bfloat16 *page_v = page_k + V_OFFSET / sizeof(__mt_bfloat16);
         float k0[TILE_TOKENS], k1[TILE_TOKENS];
         float v0[TILE_TOKENS], v1[TILE_TOKENS];
         // 流水线预热：每个 warp 将首个 tile 的两个 token 装入寄存器。
@@ -597,7 +597,7 @@ __global__ void pagedAttentionKernel(int layer, int num_active_slots, __nv_bfloa
 }
 
 // 同一 stream 中在所有分段完成后执行，此时才允许覆盖 Q 所在的输出缓冲区。
-__global__ void pagedAttentionReduceKernel(const float *partials, __nv_bfloat16 *output)
+__global__ void pagedAttentionReduceKernel(const float *partials, __mt_bfloat16 *output)
 {
     int lane = threadIdx.x;
     int head = blockIdx.x * NUM_Q_HEADS + blockIdx.y;
@@ -627,7 +627,7 @@ __global__ void pagedAttentionReduceKernel(const float *partials, __nv_bfloat16 
     output[head * HEAD_DIM + lane + 32] = acc1 / merged_d;
 }
 
-void pagedAttention(int layer, int num_active_slots, __nv_bfloat16 *q_proj, __nv_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __nv_bfloat16 *output, float *partials)
+void pagedAttention(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __mt_bfloat16 *output, float *partials)
 {
     static_assert(ATTENTION_PARTIAL_SIZE == HEAD_DIM + 2, "Attention partial layout mismatch");
     pagedAttentionKernel<<<dim3(num_active_slots, NUM_Q_HEADS, ATTENTION_KV_SPLITS), 128>>>(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, partials);

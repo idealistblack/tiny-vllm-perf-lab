@@ -1,0 +1,30 @@
+#pragma once
+
+#if defined(USE_HIP) || defined(__HIP_PLATFORM_AMD__)
+#include <hip/hip_bf16.h>
+#define __mt_bfloat16 __hip_bfloat16
+#define mt_bfloat16   __hip_bfloat16
+#else
+#include <musa_bf16.h>
+#endif
+
+// prefill
+void embeddingGather(int *gpu_input_tokens, __mt_bfloat16 *gpu_input_embeds, __mt_bfloat16 *embed_tokens, int num_input_tokens);
+void rmsNorm(__mt_bfloat16 *input, __mt_bfloat16 *output, mt_bfloat16 *norm_weights, int num_tokens);
+void init_rope_frequencies(int head_dim, int max_seq_len, float rope_theta);
+void free_rope_frequencies(void);
+void rope(__mt_bfloat16 *input, int num_tokens, int proj_dim);
+void causalMask(__mt_bfloat16 *input, int num_tokens);
+void softmax(__mt_bfloat16 *input, int num_tokens);
+void residualAdd(__mt_bfloat16 *input, __mt_bfloat16 *input_embeds, int num_tokens);
+void silu(__mt_bfloat16 *a, __mt_bfloat16 *b, int num_tokens);
+
+// decode
+void embeddingGatherDecode(int *gpu_last_tokens, int num_tokens, __mt_bfloat16 *output, __mt_bfloat16 *embed_tokens);
+void ropeDecode(__mt_bfloat16 *q, __mt_bfloat16 *k, int position_in_sequence);
+void softmaxDecode(__mt_bfloat16 *input, int seq_len);
+
+// pagedattn
+constexpr int ATTENTION_KV_SPLITS = 4;
+constexpr int ATTENTION_PARTIAL_SIZE = 64 + 2; // FP32 累加向量、最大值和分母
+void pagedAttention(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __mt_bfloat16 *output, float *partials);
