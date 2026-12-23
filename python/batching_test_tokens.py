@@ -26,9 +26,10 @@ def chat(model_dir, tokenizer, eos, binary):
                 print("对话历史已清空。")
                 continue
             messages = history + [{"role": "user", "content": text}]
-            tokens = tokenizer.apply_chat_template(
+            encoded = tokenizer.apply_chat_template(
                 messages, tokenize=True, add_generation_prompt=True,
             )
+            tokens = [int(x) for x in encoded["input_ids"]]
             if len(tokens) > 512:
                 print(f"当前对话共 {len(tokens)} token，超过输入上限 512；请缩短问题或用 /reset 开始新对话。")
                 continue
@@ -89,7 +90,7 @@ if args.chat:
     chat(model_dir, tokenizer, eos, Path(args.binary).resolve())
 else:
     prompts = ["What is 2+2?", "Name a color.", "Say hello.", "Capital of France?"]
-    tokens = [
+    _enc = [
         tokenizer.apply_chat_template(
             [{"role": "user", "content": prompt}],
             tokenize=True,
@@ -97,6 +98,7 @@ else:
         )
         for prompt in prompts
     ]
+    tokens = [[int(x) for x in e["input_ids"]] for e in _enc]
     if any(not ids or len(ids) > 512 for ids in tokens):
         raise ValueError("示例输入必须非空且不超过 512 token")
 

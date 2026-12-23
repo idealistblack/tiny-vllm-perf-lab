@@ -52,38 +52,45 @@ void embeddingGather(int *gpu_input_tokens, __mt_bfloat16 *gpu_input_embeds, __m
 #endif
 }
 
-__global__ void rmsNormKernel(__mt_bfloat16 *input, __mt_bfloat16 *output, __mt_bfloat16 *norm_weights, int num_tokens)
+constexpr int RMS_THREADS = 1024;
+__global__ void rmsNormKernel(__mt_bfloat16 *input, __mt_bfloat16 *output, __mt_bfloat16 *norm_weights)
 {
-    __shared__ float rms_vector[1024];
-    int workIndex = threadIdx.x + blockIdx.x * 2048;
-    if (workIndex < num_tokens * 2048)
+    constexpr int threads = RMS_THREADS;
+    constexpr int count = EMBEDDING_LENGTH / threads;
+    __shared__ float sums[threads / 32];
+    const int t = threadIdx.x;
+    const int idx = blockIdx.x * EMBEDDING_LENGTH + t;
+    float values[count];
+    float sum = 0.0f;
+#pragma unroll
+    for (int i = 0; i < count; ++i)
     {
-        rms_vector[threadIdx.x] = (float)input[workIndex] * (float)input[workIndex] + (float)input[workIndex + 1024] * (float)input[workIndex + 1024];
-        __syncthreads();
-        // tree reduction
-        for (int i = 1; i < 1024; i = i * 2)
-        {
-            if (threadIdx.x % (i * 2) == 0)
-            {
-                rms_vector[threadIdx.x] = rms_vector[threadIdx.x] + rms_vector[threadIdx.x + i];
-            }
-            __syncthreads();
-        }
-        if (threadIdx.x == 0)
-        {
-            rms_vector[0] = sqrt(rms_vector[0] / 2048.0 + 1.0e-5);
-        }
-        __syncthreads();
-        // <(^-^)>
-        output[workIndex] = (__mt_bfloat16)(((float)input[workIndex] / rms_vector[0]) * (float)norm_weights[threadIdx.x]);
-        output[workIndex + 1024] = (__mt_bfloat16)(((float)input[workIndex + 1024] / rms_vector[0]) * (float)norm_weights[threadIdx.x + 1024]);
+        values[i] = (float)input[idx + i * threads];
+        sum += values[i] * values[i];
     }
+#pragma unroll
+    for (int step = 1; step < 32; step *= 2)
+        sum += __shfl_down_sync(WARP_FULL_MASK, sum, step);
+    if (t % 32 == 0) sums[t / 32] = sum;
+    __syncthreads();
+    if (t < 32)
+    {
+        sum = t < threads / 32 ? sums[t] : 0.0f;
+#pragma unroll
+        for (int step = 1; step < threads / 32; step *= 2)
+            sum += __shfl_down_sync(WARP_FULL_MASK, sum, step);
+        if (t == 0) sums[0] = rsqrtf(sum / 2048.0f + 1.0e-5f);
+    }
+    __syncthreads();
+#pragma unroll
+    for (int i = 0; i < count; ++i)
+        output[idx + i * threads] = (__mt_bfloat16)((values[i] * sums[0]) * (float)norm_weights[t + i * threads]);
 }
 
 // (N, 2048) -> (N, 2048)
 void rmsNorm(__mt_bfloat16 *input, __mt_bfloat16 *output, __mt_bfloat16 *norm_weights, int num_tokens)
 {
-    rmsNormKernel<<<num_tokens, 1024>>>(input, output, norm_weights, num_tokens);
+    rmsNormKernel<<<num_tokens, RMS_THREADS>>>(input, output, norm_weights);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -446,7 +453,7 @@ void softmaxDecode(__mt_bfloat16 *input, int seq_len)
 }
 
 // 每个 KV 分段由一个 block 的四个 warp 协作处理，仅写入局部状态。
-__global__ void pagedAttentionKernel(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, float *partials)
+__global__ void pagedAttentionKernel(int layer, __mt_bfloat16 *output, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, float *partials)
 {
     static_assert(HEAD_DIM == 64, "pagedAttentionKernel requires HEAD_DIM == 64");
     constexpr int NUM_WARPS = 4;
@@ -464,9 +471,17 @@ __global__ void pagedAttentionKernel(int layer, int num_active_slots, __mt_bfloa
     float q1 = (float)q_proj[q_offset + 32];
     int seq_len = gpu_seq_lens[active_slot];
     int num_blocks = (seq_len + BLOCK_SIZE - 1) / BLOCK_SIZE;
-    int blocks_per_split = (num_blocks + ATTENTION_KV_SPLITS - 1) / ATTENTION_KV_SPLITS;
+    int blocks_per_split = (num_blocks + gridDim.z - 1) / gridDim.z;
     int first_block = blockIdx.z * blocks_per_split;
     int last_block = min(first_block + blocks_per_split, num_blocks);
+    // 空分片整块退出，仍写入合并所需的中性状态，避免复用旧结果。
+    const int partial_offset = ((active_slot * NUM_Q_HEADS + q_head_id) * ATTENTION_KV_SPLITS + blockIdx.z) * ATTENTION_PARTIAL_SIZE;
+    if (first_block >= last_block)
+    {
+        if (threadIdx.x < ATTENTION_PARTIAL_SIZE)
+            partials[partial_offset + threadIdx.x] = threadIdx.x == HEAD_DIM ? -INFINITY : 0.0f;
+        return;
+    }
 
     float current_max = -INFINITY;
     float acc0 = 0.0f;
@@ -528,14 +543,12 @@ __global__ void pagedAttentionKernel(int layer, int num_active_slots, __mt_bfloa
                     qk += __shfl_down_sync(WARP_FULL_MASK, qk, 2);
                     qk += __shfl_down_sync(WARP_FULL_MASK, qk, 1);
                     float dot_product = __shfl_sync(WARP_FULL_MASK, qk, 0) / SQRT_HEAD_DIM;
-                    float new_max = current_max;
-                    if (dot_product > current_max)
-                    {
-                        new_max = dot_product;
-                    }
-                    float correction_factor = expf(current_max - new_max);
-                    current_max = new_max;
-                    float exp_score = expf(dot_product - current_max);
+                    // 两个缩放因子中总有一个为 1，另一个由分数差决定。
+                    const bool higher = dot_product > current_max;
+                    const float scale = expf(-fabsf(dot_product - current_max));
+                    const float correction_factor = higher ? scale : 1.0f;
+                    const float exp_score = higher ? 1.0f : scale;
+                    if (higher) current_max = dot_product;
                     d = d * correction_factor + exp_score;
                     acc0 = acc0 * correction_factor + exp_score * v0[i];
                     acc1 = acc1 * correction_factor + exp_score * v1[i];
@@ -585,7 +598,13 @@ __global__ void pagedAttentionKernel(int layer, int num_active_slots, __mt_bfloa
                 merged_acc1 += scale * partial_acc[w][thread_id + 32];
             }
         }
-        int partial_offset = ((active_slot * NUM_Q_HEADS + q_head_id) * ATTENTION_KV_SPLITS + blockIdx.z) * ATTENTION_PARTIAL_SIZE;
+        // 单分片时同一头的 Q 已全部读完，可以直接原地写回。
+        if (gridDim.z == 1)
+        {
+            output[q_offset] = merged_acc0 / merged_d;
+            output[q_offset + 32] = merged_acc1 / merged_d;
+            return;
+        }
         partials[partial_offset + thread_id] = merged_acc0;
         partials[partial_offset + thread_id + 32] = merged_acc1;
         if (thread_id == 0)
@@ -627,9 +646,11 @@ __global__ void pagedAttentionReduceKernel(const float *partials, __mt_bfloat16 
     output[head * HEAD_DIM + lane + 32] = acc1 / merged_d;
 }
 
-void pagedAttention(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __mt_bfloat16 *output, float *partials)
+void pagedAttention(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __mt_bfloat16 *output, float *partials, int max_seq_len)
 {
     static_assert(ATTENTION_PARTIAL_SIZE == HEAD_DIM + 2, "Attention partial layout mismatch");
-    pagedAttentionKernel<<<dim3(num_active_slots, NUM_Q_HEADS, ATTENTION_KV_SPLITS), 128>>>(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, partials);
+    const int splits = max_seq_len <= 64 ? 1 : ATTENTION_KV_SPLITS;
+    pagedAttentionKernel<<<dim3(num_active_slots, NUM_Q_HEADS, splits), 128>>>(layer, output, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, partials);
+    if (splits == 1) return;
     pagedAttentionReduceKernel<<<dim3(num_active_slots, NUM_Q_HEADS), 32>>>(partials, output);
 }

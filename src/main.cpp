@@ -777,11 +777,13 @@ int main(int argc, char *argv[])
         // copy useful data to gpu
         musaMemcpy(gpu_last_tokens, active_tokens.data(), num_active_slots * sizeof(int), musaMemcpyHostToDevice);
         musaMemcpy(gpu_active_slots, active_slots.data(), num_active_slots * sizeof(int), musaMemcpyHostToDevice);
+        int max_seq_len = 0;
         std::vector<int> seq_lens(num_active_slots);
         for (int slot = 0; slot < num_active_slots; ++slot)
         {
             int active_slot = active_slots[slot];
             seq_lens[slot] = current_prompt_len[active_slot] + 1;
+            max_seq_len = std::max(max_seq_len, seq_lens[slot]);
         }
         musaMemcpy(gpu_seq_lens, seq_lens.data(), seq_lens.size() * sizeof(int), musaMemcpyHostToDevice);
 
@@ -905,7 +907,7 @@ int main(int argc, char *argv[])
             // synchronize block table on cpu with block table on gpu (for attention)
             musaMemcpy(block_table_gpu, block_table.data(), MAX_SEQUENCES * N_LAYERS * MAX_BLOCKS_PER_SEQ * sizeof(int), musaMemcpyHostToDevice);
 
-            pagedAttention(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, buf_2048_1, attention_partials);
+            pagedAttention(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, buf_2048_1, attention_partials, max_seq_len);
 
             o_proj = buf_2048_2;
             // (1, 2048) * (2048, 2048) -> (1, 2048)

@@ -1,0 +1,12 @@
+==PROF== '/root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827/tiny-vllm' started, pid:362028  
+Device: MTT S4000
+Compute capability: 2.2
+Global memory: 49049 MB
+SM count: 56
+Max threads per block: 1024
+Free memory: 45GB, total memory: 47GB
+==PROF== Profiling "1:0:residualKernel(__mt_bfloat16*, __mt_bfloat16*)" - 0 (1/1): Application replay pass 0 
+Output token: 22.625, token index: 504
+Output token: 19.875, token index: 2705
+Output token: 24.625, token index: 2028
+Output token: 26, token index: 2380

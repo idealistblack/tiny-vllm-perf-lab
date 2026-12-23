@@ -1,0 +1,44 @@
+==PROF== Capture finished. Path is "/root/tiny-vllm-perf-lab/docs/MCU/RMSNorm和PagedAttention/optimized/attn_16_opt.mcu-rep"  
+[264252] testopt@autodl-container-x96f8msq1m-c31995c5 
+  6901 - pagedAttentionKernel(int, int, __mt_bfloat16*, __mt_bfloat16*, int*, int*, int*, float*) (2, 32, 4)x(128, 1, 1), Context 1, Stream 0, Device 0 
+    Section: GPU Speed Of Light Throughput 
+    ---------------------- ----------- ------------ 
+    Metric Name            Metric Unit Metric Value 
+    ---------------------- ----------- ------------ 
+    Compute(MP) Throughput           %        67.28 
+    L1 Cache Throughput              %        33.64 
+    Duration                        us        21.87 
+    Elapsed Cycles               cycle       34,998 
+    MP Active Cycles             cycle       29,357 
+    MP Frequency                   GHz         1.60 
+    ---------------------- ----------- ------------ 
+ 
+ 
+    Section: Memory Workload Analysis 
+    ----------------- ----------- ------------ 
+    Metric Name       Metric Unit Metric Value 
+    ----------------- ----------- ------------ 
+    L1 Cache Hit Rate           %        11.28 
+    Mem Pipes Busy              %         1.59 
+    ----------------- ----------- ------------ 
+ 
+ 
+    Section: Launch Statistics 
+    ------------------------------- --------------- ------------ 
+    Metric Name                         Metric Unit Metric Value 
+    ------------------------------- --------------- ------------ 
+    Block Size                                               128 
+    Grid Size                                                256 
+    Registers Per Thread            register/thread           54 
+    Driver Shared Memory Per Block      Kbyte/block         0.00 
+    Dynamic Shared Memory Per Block      byte/block         0.00 
+    Static Shared Memory Per Block       byte/block      1076.00 
+    Threads                                  thread       32,768 
+    Uses Green Context                                         0 
+    Waves Per MP                                            0.10 
+    # MPs                                                     56 
+    # MPXs                                                    28 
+    Enabled MPX IDs                                          all 
+    ------------------------------- --------------- ------------ 
+ 
+ 
