@@ -1,0 +1,4 @@
+kernel,stage,M,N,K,batch_count,launch_skip,launch_count,duration_us,grid,block,compute_pct,l1_throughput_pct,l2_throughput_pct,l2_status,status,report_bytes
+ gemm_small_kernel,prefill_prompt0_layer0,64,37,37,32,0,1,48.06,2x2x32,16x16x1,81.02,40.93,,not_available,verified,544768
+ gemm_small_kernel,prefill_prompt1_layer0,64,34,34,32,24,1,47.32,2x2x32,16x16x1,81.73,41.26,,not_available,verified,544768
+ gemm_small_kernel,prefill_prompt2_layer0,64,33,33,32,48,1,47.63,2x2x32,16x16x1,79.18,39.96,,not_available,verified,536576

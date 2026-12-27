@@ -1,0 +1,43 @@
+Session: 20261226_014534, Asia/Hong_Kong
+Final check: 2026-12-26T02:01:59+08:00
+GPU MTT S4000, PCI 00000000:27:00.0, 56 SM, CC2.2
+Driver 5.2.0-server; mcu 1.3.0-85bf41325; gmi 2.4.2
+Initial and final GPU state: 0%, 0MiB, No running processes found.
+Final ps -C mcu -C engine: no processes. Serial capture command job-258c7d86ffa84882bcbf355a014ee5da exited 0.
+No full collect.py execution, no eight-group benchmark, no src/prompts modifications, no commit, no chmod/cgroup modifications.
+
+Source verification:
+src/main.cpp SHA256 9291dd6764122fd5eccb270e7599c61c24ddd1c1c81ef2d89c67a33d9d0b0f3b matches controlled hashes_before.json.
+src/kernels.mu SHA256 670df1e2fd2e6f74697c8962a94d07a336be760e7dea08e53dd2650887912869 matches isolated copy.
+src/kernels.muh SHA256 993305dea2ed67128442849c5fbded81332c525fbc85ee288d6c2565dc194c9e matches isolated copy.
+src/musa_compat.h SHA256 b289952135cc64c9a4bad600079803724a3cf190d5c432eaab0442a24bd4bdbc matches isolated copy.
+Isolated engine SHA256 239d7c16340412639a9be0d2249b11dec11de42dfc77accfe45417eb411a79ba
+CLI: engine MODEL GROUP WARM MEASURED; L32/64/128/256/512 -> GROUP1/2/0/3/4; all O64 B1 WARM0 MEASURED1.
+API: mublasGemmBatchedEx NN, M64 N=L K=L batch32, BF16 A/B/C, FP32 compute, lda512 ldbL ldc2048.
+
+Independent validation BEFORE alias:
+Command: mcu --kernel-name-base function -k gemm_small_kernel -s 0 -c 1 -o /root/tiny-vllm-perf-lab/results/mcu_batched_lengths_20261226_014534/L32_validation.mcu-rep /root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine /root/tiny-vllm-perf-lab/models/SmolLM2-1.7B-Instruct 1 0 1
+Command ID job-4cf790fcb0904a3c8f80a30ffb0eddb0; wrapper exit0, application exit1.
+==ERROR== No mtgpu device found under /dev/
+No mtgpu device found under /dev//home/jenkins/workspace/build.msight-compute@7/msight-compute/module/injection/mupti_injection_global_data.cpp:154: error: function profiler_target_->initContext(ctx_cfg) failed with error MUPTI_ERROR_INVALID_DEVICE.
+==ERROR== The application returned an error code (1).
+==WARNING== No kernels were profiled.
+Then stat confirmed .0 absent and os.open(.4,O_RDWR) succeeded. Created symlink .0 -> .4 without overwrite.
+Alias validation job-18aff1bcd29e4c6696df25b147b0832a succeeded: first layer, skip0 count1, grid(1,2,32), block(16,16,1), duration40.68us compute75.20% L1throughput37.98%, passes0/1/2.
+
+Final captures:
+L{32,64,128,256,512}_layer1.log contain complete console output and command, corresponding .mcu-rep contain real MCU reports.
+Same layer selected: zero-based layer1 (second layer), no full warmup round. First layer executes before selection.
+Filter regex:gemm skip75 count2: per source 40 GEMM calls per layer (3 projections+32 QK+1 target+4 subsequent); target offset35 in layer1 is75. Selected first kernel is target, next is output projection. This is source-order plus launch-symbol/grid evidence, not an API-correlated full trace.
+All five actual target symbols:
+void gemmEx_source::gemm_small_kernel<float, 16, 16, 32, 32, 8, (char)78, (char)78, __mt_bfloat16, __mt_bfloat16>(int, int, int, float, __mt_bfloat16 const* const*, int, long long, __mt_bfloat16 const* const*, int, long long, float, __mt_bfloat16* const*, int, long long, int)
+Each selected target is one kernel; following kernel is non-target output projection, not included in summary target metrics.
+All five final logs show application replay passes0/1/2, CHECK_OK, application exit0, Capture finished; no final ERROR/WARNING seen.
+L2 metric not printed by default sections: left empty, not substituted by MSYS/Event.
+L512 duration shown as1.65ms: CSV1650us is conversion of rounded display, not extra precision.
+Earlier transient other-length logs were observed before serial task reached them; serial task subsequently overwrote them with completed captures. No competing GPU process observed at process check. L64_discovery is exploratory first5 GEMMs only, not target result.
+
+CLEANUP LIMITATION:
+Created /dev/mtgpu.0 symlink inode22 -> /dev/mtgpu.4. Real .4 inode14 major10 minor133 unchanged.
+Dedicated deletion attempt failed: Read file /dev/mtgpu.0 failed: Invalid argument (character-device target).
+Final stat confirms symlink REMAINS. Parent/user must remove only the symlink through an authorized cleanup mechanism; never remove .4. No running profiling command remains.

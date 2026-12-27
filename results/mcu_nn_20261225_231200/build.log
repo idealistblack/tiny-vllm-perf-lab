@@ -1,0 +1,6 @@
+编译执行记录
+实际命令: mcc -x musa -O2 -std=c++17 --offload-arch=mp_22 -Iinclude -Isrc src/main.cpp src/kernels.mu -L/usr/local/musa/lib -Wl,-rpath,/usr/local/musa/lib -lmublas -lmusart -o results/mcu_nn_20261225_231200/tiny-vllm
+exit_code=0
+stdout/stderr: empty (从本次命令结果记录，未重新编译)
+mcc 5.2.0, clang 14.0.0, compiler commit 8a8cb2971e3084fc442baeacb7447e3d73263dc8
+HEAD=31fa40949531b2d60b16cc2ae09739a6cf5c983a

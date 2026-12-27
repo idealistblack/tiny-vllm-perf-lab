@@ -1,0 +1,321 @@
+COMMAND: mcu --kernel-name-base function -k regex:gemm -s 75 -c 2 -o results/mcu_batched_lengths_20261226_014534/L128_layer1.mcu-rep results/controlled_20261226_0113/engine models/SmolLM2-1.7B-Instruct 0 0 1
+==PROF== '/root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine' started, pid:173105  
+Device: MTT S4000
+Compute capability: 2.2
+Global memory: 49049 MB
+SM count: 56
+Max threads per block: 1024
+Free memory: 45GB, total memory: 47GB
+==PROF== Profiling "1:0:gemm_small_kernel<float, 16, 16, 32, 32, 8, (char)78, (char)78, __mt_bfloat16, __mt_bfloat16>(int, int, int, float, __mt_bfloat16 const* const*, int, long long, __mt_bfloat16 const* const*, int, long long, float, __mt_bfloat16* const*, int, long long, int)" - 0 (1/2): Application replay pass 0 
+==PROF== Profiling "1:0:gemmex_nt_128_128x64_bf16_epilogue_qy2" - 1 (2/2): Application replay pass 0 
+Output token: 35.5, token index: 19712
+Output token: 24.25, token index: 8182
+Output token: 22.75, token index: 30
+Output token: 21.125, token index: 2
+Output token: 41.75, token index: 198
+Output token: 30.125, token index: 1
+Output token: 29.875, token index: 4093
+Output token: 34.25, token index: 198
+Output token: 22.125, token index: 7306
+Output token: 27.75, token index: 346
+Output token: 26.375, token index: 1538
+Output token: 28.25, token index: 549
+Output token: 31.375, token index: 351
+Output token: 26.125, token index: 253
+Output token: 22, token index: 1398
+Output token: 30.625, token index: 282
+Output token: 20.375, token index: 260
+Output token: 24.375, token index: 1466
+Output token: 23.5, token index: 216
+Output token: 32.75, token index: 33
+Output token: 36.5, token index: 32
+Output token: 21.75, token index: 4919
+Output token: 28.875, token index: 14346
+Output token: 40.5, token index: 274
+Output token: 26.25, token index: 10026
+Output token: 30.125, token index: 282
+Output token: 36.5, token index: 511
+Output token: 40.5, token index: 655
+Output token: 28.25, token index: 47
+Output token: 26.25, token index: 2
+Output token: 36.75, token index: 198
+Output token: 30.375, token index: 1
+Output token: 35.25, token index: 520
+Output token: 37.5, token index: 9531
+Output token: 43, token index: 198
+Output token: 24.375, token index: 34355
+Output token: 27.375, token index: 28
+Output token: 25.5, token index: 1535
+Output token: 28.5, token index: 359
+Output token: 30, token index: 260
+Output token: 28, token index: 1466
+Output token: 28.875, token index: 216
+Output token: 33, token index: 33
+Output token: 32.5, token index: 32
+Output token: 31.75, token index: 4919
+Output token: 30, token index: 14346
+Output token: 36.75, token index: 274
+Output token: 30.75, token index: 10026
+Output token: 30.5, token index: 282
+Output token: 31.5, token index: 511
+Output token: 34, token index: 655
+Output token: 27.5, token index: 347
+Output token: 29.375, token index: 282
+Output token: 25.875, token index: 216
+Output token: 28.625, token index: 34
+Output token: 25.75, token index: 32
+Output token: 29.5, token index: 34
+Output token: 24.375, token index: 33
+Output token: 25.625, token index: 42
+Output token: 27, token index: 1116
+Output token: 28.5, token index: 33
+Output token: 24.5, token index: 30
+Output token: 22.625, token index: 476
+Output token: 31.125, token index: 11959
+BENCH,0,128,64,1,0,1797.26,1797.26,21931.4,348.118,23728.7,2.69716,CHECK_OK,16384,0
+
+Ok bye!
+==PROF== '/root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine' exit, exit code(0)  
+==PROF== Disconnected from process 173105 
+==PROF== '/root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine' started, pid:173497  
+Device: MTT S4000
+Compute capability: 2.2
+Global memory: 49049 MB
+SM count: 56
+Max threads per block: 1024
+Free memory: 45GB, total memory: 47GB
+==PROF== Profiling "1:0:gemm_small_kernel<float, 16, 16, 32, 32, 8, (char)78, (char)78, __mt_bfloat16, __mt_bfloat16>(int, int, int, float, __mt_bfloat16 const* const*, int, long long, __mt_bfloat16 const* const*, int, long long, float, __mt_bfloat16* const*, int, long long, int)" - 0 (1/2): Application replay pass 1 
+==PROF== Profiling "1:0:gemmex_nt_128_128x64_bf16_epilogue_qy2" - 1 (2/2): Application replay pass 1 
+Output token: 35.5, token index: 19712
+Output token: 24.25, token index: 8182
+Output token: 22.75, token index: 30
+Output token: 21.125, token index: 2
+Output token: 41.75, token index: 198
+Output token: 30.125, token index: 1
+Output token: 29.875, token index: 4093
+Output token: 34.25, token index: 198
+Output token: 22.125, token index: 7306
+Output token: 27.75, token index: 346
+Output token: 26.375, token index: 1538
+Output token: 28.25, token index: 549
+Output token: 31.375, token index: 351
+Output token: 26.125, token index: 253
+Output token: 22, token index: 1398
+Output token: 30.625, token index: 282
+Output token: 20.375, token index: 260
+Output token: 24.375, token index: 1466
+Output token: 23.5, token index: 216
+Output token: 32.75, token index: 33
+Output token: 36.5, token index: 32
+Output token: 21.75, token index: 4919
+Output token: 28.875, token index: 14346
+Output token: 40.5, token index: 274
+Output token: 26.25, token index: 10026
+Output token: 30.125, token index: 282
+Output token: 36.5, token index: 511
+Output token: 40.5, token index: 655
+Output token: 28.25, token index: 47
+Output token: 26.25, token index: 2
+Output token: 36.75, token index: 198
+Output token: 30.375, token index: 1
+Output token: 35.25, token index: 520
+Output token: 37.5, token index: 9531
+Output token: 43, token index: 198
+Output token: 24.375, token index: 34355
+Output token: 27.375, token index: 28
+Output token: 25.5, token index: 1535
+Output token: 28.5, token index: 359
+Output token: 30, token index: 260
+Output token: 28, token index: 1466
+Output token: 28.875, token index: 216
+Output token: 33, token index: 33
+Output token: 32.5, token index: 32
+Output token: 31.75, token index: 4919
+Output token: 30, token index: 14346
+Output token: 36.75, token index: 274
+Output token: 30.75, token index: 10026
+Output token: 30.5, token index: 282
+Output token: 31.5, token index: 511
+Output token: 34, token index: 655
+Output token: 27.5, token index: 347
+Output token: 29.375, token index: 282
+Output token: 25.875, token index: 216
+Output token: 28.625, token index: 34
+Output token: 25.75, token index: 32
+Output token: 29.5, token index: 34
+Output token: 24.375, token index: 33
+Output token: 25.625, token index: 42
+Output token: 27, token index: 1116
+Output token: 28.5, token index: 33
+Output token: 24.5, token index: 30
+Output token: 22.625, token index: 476
+Output token: 31.125, token index: 11959
+BENCH,0,128,64,1,0,815.21,815.21,3144.69,49.9156,3959.89,16.162,CHECK_OK,16384,0
+
+Ok bye!
+==PROF== '/root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine' exit, exit code(0)  
+==PROF== Disconnected from process 173497 
+==PROF== '/root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine' started, pid:173624  
+Device: MTT S4000
+Compute capability: 2.2
+Global memory: 49049 MB
+SM count: 56
+Max threads per block: 1024
+Free memory: 45GB, total memory: 47GB
+==PROF== Profiling "1:0:gemm_small_kernel<float, 16, 16, 32, 32, 8, (char)78, (char)78, __mt_bfloat16, __mt_bfloat16>(int, int, int, float, __mt_bfloat16 const* const*, int, long long, __mt_bfloat16 const* const*, int, long long, float, __mt_bfloat16* const*, int, long long, int)" - 0 (1/2): Application replay pass 2 
+==PROF== Profiling "1:0:gemmex_nt_128_128x64_bf16_epilogue_qy2" - 1 (2/2): Application replay pass 2 
+Output token: 35.5, token index: 19712
+Output token: 24.25, token index: 8182
+Output token: 22.75, token index: 30
+Output token: 21.125, token index: 2
+Output token: 41.75, token index: 198
+Output token: 30.125, token index: 1
+Output token: 29.875, token index: 4093
+Output token: 34.25, token index: 198
+Output token: 22.125, token index: 7306
+Output token: 27.75, token index: 346
+Output token: 26.375, token index: 1538
+Output token: 28.25, token index: 549
+Output token: 31.375, token index: 351
+Output token: 26.125, token index: 253
+Output token: 22, token index: 1398
+Output token: 30.625, token index: 282
+Output token: 20.375, token index: 260
+Output token: 24.375, token index: 1466
+Output token: 23.5, token index: 216
+Output token: 32.75, token index: 33
+Output token: 36.5, token index: 32
+Output token: 21.75, token index: 4919
+Output token: 28.875, token index: 14346
+Output token: 40.5, token index: 274
+Output token: 26.25, token index: 10026
+Output token: 30.125, token index: 282
+Output token: 36.5, token index: 511
+Output token: 40.5, token index: 655
+Output token: 28.25, token index: 47
+Output token: 26.25, token index: 2
+Output token: 36.75, token index: 198
+Output token: 30.375, token index: 1
+Output token: 35.25, token index: 520
+Output token: 37.5, token index: 9531
+Output token: 43, token index: 198
+Output token: 24.375, token index: 34355
+Output token: 27.375, token index: 28
+Output token: 25.5, token index: 1535
+Output token: 28.5, token index: 359
+Output token: 30, token index: 260
+Output token: 28, token index: 1466
+Output token: 28.875, token index: 216
+Output token: 33, token index: 33
+Output token: 32.5, token index: 32
+Output token: 31.75, token index: 4919
+Output token: 30, token index: 14346
+Output token: 36.75, token index: 274
+Output token: 30.75, token index: 10026
+Output token: 30.5, token index: 282
+Output token: 31.5, token index: 511
+Output token: 34, token index: 655
+Output token: 27.5, token index: 347
+Output token: 29.375, token index: 282
+Output token: 25.875, token index: 216
+Output token: 28.625, token index: 34
+Output token: 25.75, token index: 32
+Output token: 29.5, token index: 34
+Output token: 24.375, token index: 33
+Output token: 25.625, token index: 42
+Output token: 27, token index: 1116
+Output token: 28.5, token index: 33
+Output token: 24.5, token index: 30
+Output token: 22.625, token index: 476
+Output token: 31.125, token index: 11959
+BENCH,0,128,64,1,0,809.596,809.596,3126.33,49.6243,3935.93,16.2605,CHECK_OK,16384,0
+
+Ok bye!
+==PROF== '/root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine' exit, exit code(0)  
+==PROF== Disconnected from process 173624 
+==PROF== Capture finished. Path is "/root/tiny-vllm-perf-lab/results/mcu_batched_lengths_20261226_014534/L128_layer1.mcu-rep"  
+[173105] engine@autodl-container-x96f8msq1m-c31995c5 
+  176 - void gemmEx_source::gemm_small_kernel<float, 16, 16, 32, 32, 8, (char)78, (char)78, __mt_bfloat16, __mt_bfloat16>(int, int, int, float, __mt_bfloat16 const* const*, int, long long, __mt_bfloat16 const* const*, int, long long, float, __mt_bfloat16* const*, int, long long, int) (4, 2, 32)x(16, 16, 1), Context 1, Stream 0, Device 0 
+    Section: GPU Speed Of Light Throughput 
+    ---------------------- ----------- ------------ 
+    Metric Name            Metric Unit Metric Value 
+    ---------------------- ----------- ------------ 
+    Compute(MP) Throughput           %        88.24 
+    L1 Cache Throughput              %        46.07 
+    Duration                        us       126.78 
+    Elapsed Cycles               cycle      202,840 
+    MP Active Cycles             cycle      196,333 
+    MP Frequency                   GHz         1.60 
+    ---------------------- ----------- ------------ 
+ 
+ 
+    Section: Memory Workload Analysis 
+    ----------------- ----------- ------------ 
+    Metric Name       Metric Unit Metric Value 
+    ----------------- ----------- ------------ 
+    L1 Cache Hit Rate           %        86.02 
+    Mem Pipes Busy              %         3.14 
+    ----------------- ----------- ------------ 
+ 
+ 
+    Section: Launch Statistics 
+    ------------------------------- --------------- ------------ 
+    Metric Name                         Metric Unit Metric Value 
+    ------------------------------- --------------- ------------ 
+    Block Size                                               256 
+    Grid Size                                                256 
+    Registers Per Thread            register/thread           62 
+    Driver Shared Memory Per Block      Kbyte/block         0.00 
+    Dynamic Shared Memory Per Block      byte/block         0.00 
+    Static Shared Memory Per Block       byte/block      2068.00 
+    Threads                                  thread       65,536 
+    Uses Green Context                                         0 
+    Waves Per MP                                            0.19 
+    # MPs                                                     56 
+    # MPXs                                                    28 
+    Enabled MPX IDs                                          all 
+    ------------------------------- --------------- ------------ 
+ 
+ 
+  177 - gemmex_nt_128_128x64_bf16_epilogue_qy2 (32, 1, 1)x(128, 1, 1), Context 1, Stream 0, Device 0 
+    Section: GPU Speed Of Light Throughput 
+    ---------------------- ----------- ------------ 
+    Metric Name            Metric Unit Metric Value 
+    ---------------------- ----------- ------------ 
+    Compute(MP) Throughput           %        23.50 
+    L1 Cache Throughput              %        15.17 
+    Duration                        us        65.44 
+    Elapsed Cycles               cycle      104,706 
+    MP Active Cycles             cycle       97,841 
+    MP Frequency                   GHz         1.60 
+    ---------------------- ----------- ------------ 
+ 
+ 
+    Section: Memory Workload Analysis 
+    ----------------- ----------- ------------ 
+    Metric Name       Metric Unit Metric Value 
+    ----------------- ----------- ------------ 
+    L1 Cache Hit Rate           %         5.46 
+    Mem Pipes Busy              %         7.59 
+    ----------------- ----------- ------------ 
+ 
+ 
+    Section: Launch Statistics 
+    ------------------------------- --------------- ------------ 
+    Metric Name                         Metric Unit Metric Value 
+    ------------------------------- --------------- ------------ 
+    Block Size                                               128 
+    Grid Size                                                 32 
+    Registers Per Thread            register/thread          200 
+    Driver Shared Memory Per Block      Kbyte/block         0.00 
+    Dynamic Shared Memory Per Block      byte/block         0.00 
+    Static Shared Memory Per Block       byte/block     12416.00 
+    Threads                                  thread        4,096 
+    Uses Green Context                                         0 
+    Waves Per MP                                            0.01 
+    # MPs                                                     56 
+    # MPXs                                                    28 
+    Enabled MPX IDs                                          all 
+    ------------------------------- --------------- ------------ 
+ 
+ 

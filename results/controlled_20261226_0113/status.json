@@ -1,0 +1,11 @@
+{
+  "status": "blocked_before_benchmark",
+  "completed": ["Read baseline protocol and prior collection scripts", "Read current main.cpp and kernel declarations", "Saved source hashes, workspace diff, baseline commit diff and environment", "Built isolated engine with group/warmup/measured CLI and output/block/synchronization assertions"],
+  "not_completed": ["Runtime validation of temporary engine", "Eight-group uninstrumented benchmark", "MSYS GPU traces and API association", "Targeted MCU captures", "Measured comparison table"],
+  "blocker": "Both normal execution and requires_approval retry failed at pre-benchmark mthreads-gmi: exit 3 No MT GPU device found; execution service reported sandbox restricted /dev/mtgpu.4 and /root/mcu/log/mcu_20261226T012326.log. No benchmark inference was started.",
+  "initial_device_state": "Direct initial mthreads-gmi showed MTT S4000, 0 MiB, 0 percent, no running processes; real node /dev/mtgpu.4 character major 10 minor 133. Later subprocess checks could not access device.",
+  "cleanup": "No device aliases created or deleted. No src or original prompts modified. No commits. No background experiment remains running.",
+  "attribution": "Current Q/K/V heads 32/32/32, GQA ratios 1. Workspace diff changes Prefill per-head GEMM to mublasGemmBatchedEx with pointer array allocation/copies/free. Against baseline commit 4cd5735 there are also RMSNorm and paged attention changes; combined performance cannot be attributed solely to batched GEMM.",
+  "correctness_boundary": "Build succeeded only. Assertions for 37-token seed, strict O outputs, complete unique KV block return and sync success have not been exercised. No reference accuracy validation or performance claims are made.",
+  "resume": "Grant execution environment access to real GPU node and required profiler logging path, then run python results/controlled_20261226_0113/collect.py. MSYS/MCU collection still needs implementation after runtime verification."
+}

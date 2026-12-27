@@ -1,0 +1,25 @@
+$ git status --short
+ M results/mcu_all_20261223_1827/embeddingGatherKernelDecode.log
+ M results/mcu_all_20261223_1827/environment.log
+ M results/mcu_all_20261223_1827/gemmex_nn_128_128x64_bf16_epilogue_qy2.log
+ M results/mcu_all_20261223_1827/gemmex_nt_128_128x64_bf16_epilogue_qy2.log
+ M results/mcu_all_20261223_1827/pagedAttentionKernel.log
+ M results/mcu_all_20261223_1827/pagedAttentionReduceKernel.log
+ M results/mcu_all_20261223_1827/residualKernel.log
+ M results/mcu_all_20261223_1827/ropeKernelDecode.log
+ M results/mcu_all_20261223_1827/siluKernel.log
+ M src/main.cpp
+?? results/event_nn_20261225_2349/
+?? results/mcu_all_20261223_1827/embeddingGatherKernelDecode.mcu-rep
+?? results/mcu_all_20261223_1827/gemmex_nn_128_128x64_bf16_epilogue_qy2.mcu-rep
+?? results/mcu_all_20261223_1827/gemmex_nt_128_128x64_bf16_epilogue_qy2.mcu-rep
+?? results/mcu_all_20261223_1827/pagedAttentionKernel.mcu-rep
+?? results/mcu_all_20261223_1827/pagedAttentionReduceKernel.mcu-rep
+?? results/mcu_all_20261223_1827/residualKernel.mcu-rep
+?? results/mcu_all_20261223_1827/ropeKernelDecode.mcu-rep
+?? results/mcu_all_20261223_1827/runtime_kernel_summary.log
+?? results/mcu_all_20261223_1827/siluKernel.mcu-rep
+?? results/mcu_all_20261223_1827/summary.csv
+?? results/mcu_nn_20261225_231200/
+
+exit_code=0

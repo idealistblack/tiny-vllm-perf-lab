@@ -1,0 +1,10 @@
+Attempt 1 command_id=job-904fd69f808c499aae3a4170e26d30b7 exit=1
+Attempt 2 command_id=job-8527c4cab8054378abf8f05d3d89bdf0 requires_approval=true exit=1
+Both stopped in collect.py line 90 before engine inference.
+mthreads-gmi output: Error: No MT GPU device found. exit_code=3
+Execution service errors:
+TRAE Sandbox Error: hit restricted
+Not allow operate files: , /root/mcu/log/mcu_20261226T012241.log, /dev/mtgpu.4
+Retry: Not allow operate files: , /root/mcu/log/mcu_20261226T012326.log, /dev/mtgpu.4
+Hint: configure sandbox rules via Settings -> Permission & Approval -> Custom Configuration.
+No profiler experiment launched. No device alias created.

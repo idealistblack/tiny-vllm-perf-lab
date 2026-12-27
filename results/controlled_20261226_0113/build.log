@@ -1,0 +1,3 @@
+$ mcc -O3 -std=c++17 --cuda-gpu-arch=mp_22 -Iinclude -I/root/tiny-vllm-perf-lab/results/controlled_20261226_0113 -x musa /root/tiny-vllm-perf-lab/results/controlled_20261226_0113/main.cpp /root/tiny-vllm-perf-lab/results/controlled_20261226_0113/kernels.mu -L/usr/local/musa/lib -lmublas -lmusart -o /root/tiny-vllm-perf-lab/results/controlled_20261226_0113/engine
+
+exit_code=0
