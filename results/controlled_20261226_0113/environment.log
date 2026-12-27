@@ -1,0 +1,45 @@
+$ bash -c date -Is; uname -a; git rev-parse HEAD; git status --short; mcc --version; msys --version; mcu --version; mthreads-gmi; stat /dev/mtgpu*
+2026-12-26T01:37:07+08:00
+Linux autodl-container-x96f8msq1m-c31995c5 5.15.0-105-generic #115-Ubuntu SMP Mon Apr 15 09:52:04 UTC 2024 x86_64 x86_64 x86_64 GNU/Linux
+31fa40949531b2d60b16cc2ae09739a6cf5c983a
+ M results/mcu_all_20261223_1827/embeddingGatherKernelDecode.log
+ M results/mcu_all_20261223_1827/environment.log
+ M results/mcu_all_20261223_1827/gemmex_nn_128_128x64_bf16_epilogue_qy2.log
+ M results/mcu_all_20261223_1827/gemmex_nt_128_128x64_bf16_epilogue_qy2.log
+ M results/mcu_all_20261223_1827/pagedAttentionKernel.log
+ M results/mcu_all_20261223_1827/pagedAttentionReduceKernel.log
+ M results/mcu_all_20261223_1827/residualKernel.log
+ M results/mcu_all_20261223_1827/ropeKernelDecode.log
+ M results/mcu_all_20261223_1827/siluKernel.log
+ M src/main.cpp
+?? results/controlled_20261226_0113/
+?? results/event_nn_20261225_2349/
+?? results/mcu_all_20261223_1827/embeddingGatherKernelDecode.mcu-rep
+?? results/mcu_all_20261223_1827/gemmex_nn_128_128x64_bf16_epilogue_qy2.mcu-rep
+?? results/mcu_all_20261223_1827/gemmex_nt_128_128x64_bf16_epilogue_qy2.mcu-rep
+?? results/mcu_all_20261223_1827/pagedAttentionKernel.mcu-rep
+?? results/mcu_all_20261223_1827/pagedAttentionReduceKernel.mcu-rep
+?? results/mcu_all_20261223_1827/residualKernel.mcu-rep
+?? results/mcu_all_20261223_1827/ropeKernelDecode.mcu-rep
+?? results/mcu_all_20261223_1827/runtime_kernel_summary.log
+?? results/mcu_all_20261223_1827/siluKernel.mcu-rep
+?? results/mcu_all_20261223_1827/summary.csv
+?? results/mcu_nn_20261225_231200/
+clang version 14.0.0 (git@sh-code.mthreads.com:sw/mtcc.git 8a8cb2971e3084fc442baeacb7447e3d73263dc8)
+mcc version 5.2.0
+Target: x86_64-unknown-linux-gnu
+Thread model: posix
+InstalledDir: /usr/local/musa/bin
+Moore Perf System Version: 1.7.1-25c0ea45c 
+Moore Perf Compute Version:  1.3.0-85bf41325 
+Error: No MT GPU device found.
+  File: /dev/mtgpu.4
+  Size: 0         	Blocks: 0          IO Block: 4096   character special file
+Device: 69h/105d	Inode: 14          Links: 1     Device type: a,85
+Access: (0666/crw-rw-rw-)  Uid: (    0/    root)   Gid: (    0/    root)
+Access: 2026-12-25 21:17:35.060575912 +0800
+Modify: 2026-12-25 21:17:35.060575912 +0800
+Change: 2026-12-25 21:17:35.060575912 +0800
+ Birth: -
+
+exit_code=0

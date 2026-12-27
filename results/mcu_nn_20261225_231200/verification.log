@@ -1,0 +1,10 @@
+核验与清理记录
+三个有效报告均有且仅有一个目标结果（日志每个显示同一目标的replay pass0/1/2，最终单条details），均Capture finished、程序exit0，无ERROR/FATAL/WARNING/No kernels。
+nn_p37_verified.mcu-rep=544768 bytes, duration48.06us compute81.02% L1 40.93%
+nn_p34_verified.mcu-rep=544768 bytes, duration47.32us compute81.73% L1 41.26%
+nn_p33_verified.mcu-rep=536576 bytes, duration47.63us compute79.18% L1 39.96%
+全部grid(2,2,32), block(16,16,1)。L2未提供。
+首次无别名msys时间戳警告、首次名称无匹配和stats不可用报告均见environment.log的尝试记录；有效报告未使用这些失败尝试。
+清理2026-12-25 23:28:06+08:00: 本次临时/dev/mtgpu.0链接目标仍为/dev/mtgpu.4，已删除；stat确认.0不存在，真实.4未改动。
+最后mthreads-gmi: MTT S4000 PCI27:00.0，GPU0%/0MiB，无运行进程。
+用户源码未编辑，git提交未执行。新增产物全部位于本目录。源码和输入sha256见sha256.log。

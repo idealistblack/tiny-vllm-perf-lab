@@ -1,0 +1,89 @@
+$ mcu --help
+usage: mcu [options] [program] [program-arguments] 
+
+General Options:
+  -h [ --help ]                         Print this help message.
+  -v [ --version ]                      Print the version.
+  --build-timestamp                     Print the build timestamp.
+
+Launch Options:
+  -e [ --environment ] arg              Set environment variable(s) for 
+                                        application process to be launched. 
+                                        Environment variable(s) should be 
+                                        defined as 'A=B'. Multiple environment 
+                                        variables can be specified as 
+                                        'A=B,C=D'.
+  --working-directory arg               Set working directory for application 
+                                        process to be launched.
+
+Common Profile Options:
+  --dump-mode arg (=interval)           Select the dump mode.
+                                          normal
+                                          interval (default)
+                                        
+  --replay-mode arg (=application)      Select the mechanism used for replaying
+                                        the profiled workload multiple times.
+                                          application (default)
+                                            (Relaunch the entire application 
+                                        multiple times. Requires deterministic 
+                                        program execution.)
+                                        
+  --list-metrics                        List all metrics to be collected.
+  --list-sections                       List all sections.
+
+Filter Profile Options:
+  --devices arg                         Specify the devices to enable profiling
+                                        on, separated by comma. By default all 
+                                        devices are enabled.
+  -k [ --kernel-name ] arg              Filter the kernel in one of the 
+                                        following ways:
+                                          <kernel name> Set the kernel name for
+                                        an exact match.
+                                          regex:<expression> Set the regex to 
+                                        use for matching the kernel name.
+  --kernel-name-base arg (=function)    Set the basis for --kernel-name:
+                                          function
+                                          demangled
+                                          mangled
+                                        
+  -c [ --launch-count ] arg             Limit the number of collected profile 
+                                        results. The count is only incremented 
+                                        for launches that match the kernel 
+                                        filters.
+  -s [ --launch-skip ] arg (=0)         Set the number of kernel launches to 
+                                        skip before starting to profile. The 
+                                        count is incremented for launches that 
+                                        match the kernel filters only.
+  --metrics arg                         Use --list-metrics to display metrics.
+                                        Multiple metrics can be selected, 
+                                        separated by ',' only(no spaces).
+  --sections arg                        Collect the section by providing 
+                                        section identifier.
+                                        Use --list-sections to display 
+                                        sections.
+                                        Multiple sections can be selected, 
+                                        separated by ',' only(no spaces).
+
+Sampling Options:
+  --sampling-interval arg (=100)        Set the sampling period in the range of
+                                        [1..65535].  Actual frequency is value 
+                                        * 256 cycles
+  --sampling-buffer-size arg (=1048576) Set the size of the device-side 
+                                        allocation for samples in bytes.
+
+File Options:
+  -o [ --output ] arg                   Set the output file for writing the 
+                                        profile results, default is 
+                                        report#.mcu-rep.
+  -f [ --force-overwrite ]              Force overwriting all output or section
+                                        files (any existing files will be 
+                                        overwritten.)
+
+Console Output Options:
+  --page arg (=details)                 Select report page to output:
+                                          details: metric sections.
+ 
+Launch and profile a MUSA application: 
+  mcu -e LD_LIBRARY_PATH=/usr/local/musa/lib vectorAdd 
+
+exit_code=0

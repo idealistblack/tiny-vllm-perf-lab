@@ -1,0 +1,27 @@
+本次采集记录
+目录: /root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827
+初始 Git HEAD: 4cd57355adbf35fc27312bcef0304d5386760a7a
+初始工作区: M python/batching_test_tokens.py; 未跟踪 docs/, include_cuda_backup/, models/, results/, src_cuda_backup/。
+本执行者未修改引擎源码、未创建 Markdown、未执行 git commit。执行期间最终 git status 显示部分本目录日志已被其他操作纳入跟踪，说明工作区存在并发外部变动；不能把最终工作区归因于本执行者。
+源码: src/main.cpp, src/kernels.mu, src/kernels.muh, src/musa_compat.h；include/json.hpp。
+编译命令(实际执行且退出0): mcc -x musa -O2 -std=c++17 --offload-arch=mp_22 -Iinclude -Isrc src/main.cpp src/kernels.mu -L/usr/local/musa/lib -Wl,-rpath,/usr/local/musa/lib -lmublas -lmusart -o results/mcu_all_20261223_1827/tiny-vllm
+编译无标准输出/错误；未使用现有未知来源二进制。CMakeLists.txt 仍配置 CUDA/HIP，不适用于当前 MUSA 文件。
+mcc 5.2.0, clang14, compiler commit 8a8cb2971e3084fc442baeacb7447e3d73263dc8。
+MCU: /usr/bin/mcu -> /opt/moore-threads/moore-perf-compute/1.3.0/target-linux-x86_64/mcu.sh; 1.3.0-85bf41325。
+实际动态链接 /usr/local/musa/lib/libmublas.so.1, libmusart.so.5; /usr/lib/x86_64-linux-gnu/libmusa.so.1。
+输入: models/SmolLM2-1.7B-Instruct/model.safetensors 与 prompts.json，未修改输入；程序 BATCH_SIZE=2, MAX_NEW_TOKENS_GENERATED=20, N_LAYERS=24。完整本次推理输出保存在 runtime_alias.log 与每个采集日志。
+源码 SHA256:
+main.cpp 3e48a0afd9987e254e910fe880583552e52ac503379872866993780552a672e2
+kernels.mu aeb82e5bff24e133207bf571c3dc529af56694ca7531a80ca713ce28c9a8fe7d
+kernels.muh cb66cff7ab1327aaf2628d016895286bec79f99fb66e749d453be1f0c5b22b89
+musa_compat.h b289952135cc64c9a4bad600079803724a3cf190d5c432eaab0442a24bd4bdbc
+binary 50ab4067bf4c49e6fdaddce35808cb7a8fd9e184620f5976f75f18855db2bf75
+prompts.json 3056738ebf70d69eb741cc8241b0d1e1f4e2b4ea7855041fd39acbb7fab64667
+设备: MTT S4000, 56 MPs, PCI 0000:28:00.0, UUID a30b9850-b1be-ac41-92f0-9ff40ed2392d, driver5.2.0-server。
+初始 /dev/mtgpu.5 为字符设备10:134，sysfs PCI与GMI一致；/dev/mtgpu.0不存在；GPU0%/0MiB/无运行进程。
+设备别名: 本执行者创建前的 test 检查失败，后续发现已有外部创建 /dev/mtgpu.0 -> /dev/mtgpu.5 (inode21, mtime2026-12-23 18:51:29+0800)。本执行者未创建、覆盖或删除链接；结束仍保留该外部链接。
+运行时清单: 首次 runtime.msys-rep 无别名时缺失GPU kernel并提示时间戳不完整，不作为覆盖依据。现有别名下重新采集 runtime_alias.msys-rep，退出0；runtime_kernel_summary.log 包含13个不同符号，含2个mublas GEMM。源码 softmaxKernelDecode 存在但当前推理路径未执行，不属于本次遗漏。
+采集命令模板: mcu --kernel-name-base function -k <精确函数名> -c 1 -o results/mcu_all_20261223_1827/<函数名>.mcu-rep results/mcu_all_20261223_1827/tiny-vllm models/SmolLM2-1.7B-Instruct
+采集口径: 每个运行时不同符号选择第一个实际调用；共享符号不按prefill/decode或不同shape重复采集。-c1仅对匹配调用计数。每个报告一个kernel记录；MCU默认指标内部执行application replay pass0/1/2，不是选择3个不同调用。
+核验: 13个非空原始mcu-rep(512000至614400 bytes)，13个日志均有Capture finished、实际kernel名与grid/block、duration和throughput；搜索无ERROR/FATAL/No kernels/Warning。各日志程序replay均exit code0。summary.csv录入每符号duration_us/grid/block/Compute(MP)%/L1%。未成功或未覆盖的运行时符号: 无。
+串行采集循环已结束(/proc/357228不存在)；最后GMI0%/0MiB/无运行进程。无本执行者创建的设备别名需要清理。

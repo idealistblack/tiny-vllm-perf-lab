@@ -1,0 +1,8 @@
+{
+  "src/kernels.mu": "670df1e2fd2e6f74697c8962a94d07a336be760e7dea08e53dd2650887912869",
+  "src/kernels.muh": "993305dea2ed67128442849c5fbded81332c525fbc85ee288d6c2565dc194c9e",
+  "src/main.cpp": "9291dd6764122fd5eccb270e7599c61c24ddd1c1c81ef2d89c67a33d9d0b0f3b",
+  "src/musa_compat.h": "b289952135cc64c9a4bad600079803724a3cf190d5c432eaab0442a24bd4bdbc",
+  "models/SmolLM2-1.7B-Instruct/prompts.json": "3056738ebf70d69eb741cc8241b0d1e1f4e2b4ea7855041fd39acbb7fab64667",
+  "models/SmolLM2-1.7B-Instruct/model.safetensors": "f55217be716b6a997b97b9d8d7eb6fad02e00858f5010ec24f64603c3a98a0e8"
+}

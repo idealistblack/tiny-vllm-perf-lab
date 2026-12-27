@@ -1,0 +1,4 @@
+$ mthreads-gmi
+Error: No MT GPU device found.
+
+exit_code=3

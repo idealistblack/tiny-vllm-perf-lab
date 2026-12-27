@@ -1,0 +1,15 @@
+本次 NN 性能分析
+目录按实际 date 生成: mcu_nn_20261225_231200 (Asia/Hong_Kong)
+HEAD: 31fa40949531b2d60b16cc2ae09739a6cf5c983a
+未修改任何用户源码/输入、未提交、未创建Markdown。source.diff与git_status.log保留原工作区状态；旧results有既存修改。
+变化: src/main.cpp prefill分配3个32项GPU指针数组，跨24层复用，将每层32次mublasGemmEx(N,N)改为一次mublasGemmBatchedEx(N,N)，最后同步D2H后释放。src/kernels.mu/kernels.muh相对HEAD无修改，无新增自定义kernel。
+输入: models/SmolLM2-1.7B-Instruct/model.safetensors、同目录prompts.json；4个prompt长度37/34/33/34。BATCH_SIZE=2，MAX_NEW_TOKENS_GENERATED=20。SHA256见sha256.log。
+编译: build.log记录命令，exit0、无输出。正常运行runtime.log exit0、Ok bye。
+设备: mthreads-gmi 2.4.2，driver5.2.0-server，MTT S4000 56 MPs，PCI0000:27:00.0；起止GPU0%、0MiB、无运行进程。gmi不在PATH，但mthreads-gmi可用。/dev/mtgpu.4字符设备10:133与/sys/class/misc/mtgpu.4/dev及PCI一致。/dev/mtgpu.0与.5原不存在；没有使用旧环境的.5。确认后本执行者创建/dev/mtgpu.0 -> /dev/mtgpu.4，inode21，mtime2026-12-25 23:19:15.012243159+08:00；采集后确认链接目标仍为本次目标并删除，结束.0不存在，.4保留。
+运行时: runtime.msys-rep首次无别名，有incomplete timestamps警告，不作为覆盖依据。别名后runtime_alias.msys-rep采集exit0无该警告，runtime_alias.json有96个gemm_small_kernel调用，恰4*24。旧gemmex_nn符号未执行；新符号为void gemmEx_source::gemm_small_kernel<float,16,16,32,32,8,(char)78,(char)78,__mt_bfloat16,__mt_bfloat16>(...)。
+调用关联: main.cpp唯一Batched NN调用是prefill P*V，column-major API M=64,N=prompt_len,K=prompt_len,lda=2048,ldb=prompt_len,ldc=2048,batchCount=32, BF16/FP32 compute。时间线顺序每个prompt24个目标调用，且grid2x2x32/block16x16x1；96次全量关联见call_evidence.csv(含correlation ID、时间戳)。M/N/K来自源码+prompt顺序，并非profiler直接捕获参数；没有拦截mublas实参。decode未修改，无目标调用。prompt4与prompt2同形状用prompt2代表。
+MCU1.3.0用法: --kernel-name-base function -k gemm_small_kernel -s <0|24|48> -c 1。skip/count仅匹配目标计数；每种形状只采1个首层实际调用，内部application replay pass0/1/2不代表3个launch。
+尝试记录: 最先用function名gemmEx_source::gemm_small_kernel未匹配，产生nn_p37.mcu-rep但无kernel，该文件为无效尝试，不用于分析。MCU返回Available kernels指明function基名是gemm_small_kernel，已改正，三个*_verified.mcu-rep为有效报告。msys stats的musa_gpu_trace报告不可用，已改用export JSON关联。
+有效指标见summary.csv。L2默认指标未提供，留空并标注not_available，不填0。
+重复性: 当前runtime.log 48个token ID与旧results/mcu_all_20261223_1827/runtime_alias.log完全一致；logits部分改变，仅重复性而非参考精度验证。所有采集replay亦有完整48个token。
+比较限制: 旧NN样本28.11us/grid1/block128/compute1.43%来自逐头非batch工作量，旧样本未直接记录M/N/K，且本次为batch32、新算法、新GPU PCI，不做严格百分比变化或端到端收益结论。不能用48us与28.11us直接判定变慢，也不按32倍外推收益。

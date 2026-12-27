@@ -1,0 +1,87 @@
+$ git diff -- src
+diff --git a/src/main.cpp b/src/main.cpp
+index 1166d82..44c5a42 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -160,6 +160,28 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int
+                input_embeddings,
+                prompt_len * EMBEDDING_LENGTH * sizeof(__mt_bfloat16),
+                musaMemcpyDeviceToDevice);
++    // 指针数组在各层间复用；各头共享只读 V，输出区域互不重叠。
++    const size_t ptr_bytes = NUM_Q_HEADS * sizeof(void *);
++    const void *v_ptrs[NUM_Q_HEADS];
++    const void *p_ptrs[NUM_Q_HEADS];
++    void *o_ptrs[NUM_Q_HEADS];
++    const void **v_ptrs_gpu;
++    const void **p_ptrs_gpu;
++    void **o_ptrs_gpu;
++    musaMalloc(&v_ptrs_gpu, ptr_bytes);
++    musaMalloc(&p_ptrs_gpu, ptr_bytes);
++    musaMalloc(&o_ptrs_gpu, ptr_bytes);
++    for (int i = 0; i < NUM_Q_HEADS; ++i)
++    {
++        const int v_head_idx = i / GQA_ATTN_SCORES_TO_V_RATIO;
++        v_ptrs[i] = v_proj_temp_buf + v_head_idx * HEAD_DIM;
++        p_ptrs[i] = prefill_attn_scores + static_cast<size_t>(i) * prompt_len * prompt_len;
++        o_ptrs[i] = buf_2048_1 + i * HEAD_DIM;
++    }
++    musaMemcpy(v_ptrs_gpu, v_ptrs, ptr_bytes, musaMemcpyHostToDevice);
++    musaMemcpy(p_ptrs_gpu, p_ptrs, ptr_bytes, musaMemcpyHostToDevice);
++    musaMemcpy(o_ptrs_gpu, o_ptrs, ptr_bytes, musaMemcpyHostToDevice);
++
+     for (int layer = 0; layer < N_LAYERS; ++layer)
+     {
+         rmsNorm(hidden_state, rms_norms, weights.input_layernorm[layer], prompt_len);
+@@ -340,34 +362,26 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int
+         // output head dim: scores head * V head -> (num_tok, num_tok) * (num_tok, 64) = (num_tok, 64)
+         // in total 32 output heads: so (num_tok, 64 * 32) = (num_tok, 2048)
+         attn_scores_v = buf_2048_1;
+-        for (int i = 0; i < NUM_Q_HEADS; ++i)
+-        {
+-            int v_head_idx = i / GQA_ATTN_SCORES_TO_V_RATIO;
+-            // i * prompt_under_prefill.size() * prompt_under_prefill.size(),  because attn scores is (32, num_tok, num_tok)
+-            __mt_bfloat16 *attn_scores_head = prefill_attn_scores + i * prompt_len * prompt_len;
+-            __mt_bfloat16 *v_head = v_proj_temp_buf + v_head_idx * HEAD_DIM;
+-            __mt_bfloat16 *output_attn_scores_head = attn_scores_v + i * HEAD_DIM;
+-
+-            mublasStatus_t attn_score_status = mublasGemmEx(cublas_handle,
++        mublasStatus_t attn_score_status = mublasGemmBatchedEx(cublas_handle,
+                                                             MUBLAS_OP_N,
+                                                             MUBLAS_OP_N,
+                                                             HEAD_DIM,
+                                                             prompt_len,
+                                                             prompt_len,
+                                                             &attn_scores_v_alpha,
+-                                                            v_head,
++                                                            v_ptrs_gpu,
+                                                             MUSA_R_16BF,
+                                                             KV_DIM,
+-                                                            attn_scores_head,
++                                                            p_ptrs_gpu,
+                                                             MUSA_R_16BF,
+                                                             prompt_len,
+                                                             &attn_scores_v_beta,
+-                                                            output_attn_scores_head,
++                                                            o_ptrs_gpu,
+                                                             MUSA_R_16BF,
+                                                             EMBEDDING_LENGTH,
++                                                            NUM_Q_HEADS,
+                                                             MUBLAS_COMPUTE_32F,
+                                                             MUBLAS_GEMM_DEFAULT);
+-        }
+ 
+         // output projection, it will be an input for MLP blocks
+         // attn_scores_v * w_o^T
+@@ -526,6 +540,10 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int
+                                                MUBLAS_GEMM_DEFAULT);
+ 
+     musaMemcpy(embed_proj_cpu.data(), embed_proj, sizeof(__mt_bfloat16) * prompt_len * VOCAB_SIZE, musaMemcpyDeviceToHost);
++    // 上面的同步回传已等待各层计算完成，此时可以释放批量指针数组。
++    musaFree(v_ptrs_gpu);
++    musaFree(p_ptrs_gpu);
++    musaFree(o_ptrs_gpu);
+     // argmax to get the output token
+     // TODO: write a proper kernel for it
+     // for now just a simple CPU function
+
+exit_code=0

@@ -10,3 +10,215 @@ Output token: 22.625, token index: 504
 Output token: 19.875, token index: 2705
 Output token: 24.625, token index: 2028
 Output token: 26, token index: 2380
+Output token: 29.75, token index: 282
+Output token: 25.75, token index: 314
+Output token: 29.125, token index: 216
+Output token: 14.4375, token index: 476
+Output token: 31.625, token index: 34
+Output token: 17.25, token index: 23390
+Output token: 26.125, token index: 284
+Output token: 19.5, token index: 2227
+Output token: 31.375, token index: 216
+Output token: 18.125, token index: 2
+Output token: 21.375, token index: 19556
+Output token: 32.75, token index: 34
+Output token: 24.625, token index: 17
+Output token: 28.625, token index: 314
+Output token: 17.875, token index: 339
+Output token: 26.875, token index: 216
+Output token: 28.625, token index: 5248
+Output token: 30.625, token index: 36
+Output token: 17.125, token index: 3511
+Output token: 25.75, token index: 30
+Output token: 26.875, token index: 308
+Output token: 20.25, token index: 2
+Output token: 18.625, token index: 34519
+Output token: 25.125, token index: 504
+Output token: 26.5, token index: 3575
+Output token: 24.875, token index: 28
+Output token: 32, token index: 282
+Output token: 22.375, token index: 469
+Output token: 30.125, token index: 4649
+Output token: 20.875, token index: 5646
+Output token: 30.375, token index: 314
+Output token: 22.75, token index: 11173
+Output token: 28.75, token index: 7042
+Output token: 24.625, token index: 30
+Output token: 23, token index: 30
+Output token: 19, token index: 1073
+Output token: 19, token index: 2
+Output token: 29.5, token index: 416
+Output token: 28.125, token index: 339
+Output token: 29.25, token index: 4237
+Output token: 32, token index: 346
+Output token: 30, token index: 1834
+Output token: 28, token index: 47
+Output token: 22.75, token index: 2
+
+Ok bye!
+==PROF== '/root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827/tiny-vllm' exit, exit code(0)  
+==PROF== Disconnected from process 362028 
+==PROF== '/root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827/tiny-vllm' started, pid:362802  
+Device: MTT S4000
+Compute capability: 2.2
+Global memory: 49049 MB
+SM count: 56
+Max threads per block: 1024
+Free memory: 45GB, total memory: 47GB
+==PROF== Profiling "1:0:residualKernel(__mt_bfloat16*, __mt_bfloat16*)" - 0 (1/1): Application replay pass 1 
+Output token: 22.625, token index: 504
+Output token: 19.875, token index: 2705
+Output token: 24.625, token index: 2028
+Output token: 26, token index: 2380
+Output token: 29.75, token index: 282
+Output token: 25.75, token index: 314
+Output token: 29.125, token index: 216
+Output token: 14.4375, token index: 476
+Output token: 31.625, token index: 34
+Output token: 17.25, token index: 23390
+Output token: 26.125, token index: 284
+Output token: 19.5, token index: 2227
+Output token: 31.375, token index: 216
+Output token: 18.125, token index: 2
+Output token: 21.375, token index: 19556
+Output token: 32.75, token index: 34
+Output token: 24.625, token index: 17
+Output token: 28.625, token index: 314
+Output token: 17.875, token index: 339
+Output token: 26.875, token index: 216
+Output token: 28.625, token index: 5248
+Output token: 30.625, token index: 36
+Output token: 17.125, token index: 3511
+Output token: 25.75, token index: 30
+Output token: 26.875, token index: 308
+Output token: 20.25, token index: 2
+Output token: 18.625, token index: 34519
+Output token: 25.125, token index: 504
+Output token: 26.5, token index: 3575
+Output token: 24.875, token index: 28
+Output token: 32, token index: 282
+Output token: 22.375, token index: 469
+Output token: 30.125, token index: 4649
+Output token: 20.875, token index: 5646
+Output token: 30.375, token index: 314
+Output token: 22.75, token index: 11173
+Output token: 28.75, token index: 7042
+Output token: 24.625, token index: 30
+Output token: 23, token index: 30
+Output token: 19, token index: 1073
+Output token: 19, token index: 2
+Output token: 29.5, token index: 416
+Output token: 28.125, token index: 339
+Output token: 29.25, token index: 4237
+Output token: 32, token index: 346
+Output token: 30, token index: 1834
+Output token: 28, token index: 47
+Output token: 22.75, token index: 2
+
+Ok bye!
+==PROF== '/root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827/tiny-vllm' exit, exit code(0)  
+==PROF== Disconnected from process 362802 
+==PROF== '/root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827/tiny-vllm' started, pid:363066  
+Device: MTT S4000
+Compute capability: 2.2
+Global memory: 49049 MB
+SM count: 56
+Max threads per block: 1024
+Free memory: 45GB, total memory: 47GB
+==PROF== Profiling "1:0:residualKernel(__mt_bfloat16*, __mt_bfloat16*)" - 0 (1/1): Application replay pass 2 
+Output token: 22.625, token index: 504
+Output token: 19.875, token index: 2705
+Output token: 24.625, token index: 2028
+Output token: 26, token index: 2380
+Output token: 29.75, token index: 282
+Output token: 25.75, token index: 314
+Output token: 29.125, token index: 216
+Output token: 14.4375, token index: 476
+Output token: 31.625, token index: 34
+Output token: 17.25, token index: 23390
+Output token: 26.125, token index: 284
+Output token: 19.5, token index: 2227
+Output token: 31.375, token index: 216
+Output token: 18.125, token index: 2
+Output token: 21.375, token index: 19556
+Output token: 32.75, token index: 34
+Output token: 24.625, token index: 17
+Output token: 28.625, token index: 314
+Output token: 17.875, token index: 339
+Output token: 26.875, token index: 216
+Output token: 28.625, token index: 5248
+Output token: 30.625, token index: 36
+Output token: 17.125, token index: 3511
+Output token: 25.75, token index: 30
+Output token: 26.875, token index: 308
+Output token: 20.25, token index: 2
+Output token: 18.625, token index: 34519
+Output token: 25.125, token index: 504
+Output token: 26.5, token index: 3575
+Output token: 24.875, token index: 28
+Output token: 32, token index: 282
+Output token: 22.375, token index: 469
+Output token: 30.125, token index: 4649
+Output token: 20.875, token index: 5646
+Output token: 30.375, token index: 314
+Output token: 22.75, token index: 11173
+Output token: 28.75, token index: 7042
+Output token: 24.625, token index: 30
+Output token: 23, token index: 30
+Output token: 19, token index: 1073
+Output token: 19, token index: 2
+Output token: 29.5, token index: 416
+Output token: 28.125, token index: 339
+Output token: 29.25, token index: 4237
+Output token: 32, token index: 346
+Output token: 30, token index: 1834
+Output token: 28, token index: 47
+Output token: 22.75, token index: 2
+
+Ok bye!
+==PROF== '/root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827/tiny-vllm' exit, exit code(0)  
+==PROF== Disconnected from process 363066 
+==PROF== Capture finished. Path is "/root/tiny-vllm-perf-lab/results/mcu_all_20261223_1827/residualKernel.mcu-rep"  
+[362028] tiny-vllm@autodl-container-x96f8msq1m-c31995c5 
+  126 - residualKernel(__mt_bfloat16*, __mt_bfloat16*) (37, 1, 1)x(1024, 1, 1), Context 1, Stream 0, Device 0 
+    Section: GPU Speed Of Light Throughput 
+    ---------------------- ----------- ------------ 
+    Metric Name            Metric Unit Metric Value 
+    ---------------------- ----------- ------------ 
+    Compute(MP) Throughput           %        17.33 
+    L1 Cache Throughput              %         8.67 
+    Duration                        us         8.39 
+    Elapsed Cycles               cycle       13,419 
+    MP Active Cycles             cycle        5,588 
+    MP Frequency                   GHz         1.60 
+    ---------------------- ----------- ------------ 
+ 
+ 
+    Section: Memory Workload Analysis 
+    ----------------- ----------- ------------ 
+    Metric Name       Metric Unit Metric Value 
+    ----------------- ----------- ------------ 
+    L1 Cache Hit Rate           %        16.31 
+    Mem Pipes Busy              %        16.15 
+    ----------------- ----------- ------------ 
+ 
+ 
+    Section: Launch Statistics 
+    ------------------------------- --------------- ------------ 
+    Metric Name                         Metric Unit Metric Value 
+    ------------------------------- --------------- ------------ 
+    Block Size                                             1,024 
+    Grid Size                                                 37 
+    Registers Per Thread            register/thread            5 
+    Driver Shared Memory Per Block      Kbyte/block         0.00 
+    Dynamic Shared Memory Per Block      byte/block         0.00 
+    Static Shared Memory Per Block       byte/block        20.00 
+    Threads                                  thread       37,888 
+    Uses Green Context                                         0 
+    Waves Per MP                                            0.11 
+    # MPs                                                     56 
+    # MPXs                                                    28 
+    Enabled MPX IDs                                          all 
+    ------------------------------- --------------- ------------ 
+ 
+ 

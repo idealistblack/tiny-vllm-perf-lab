@@ -1,0 +1,2 @@
+reference_tokens=48 current_tokens=48 indices_equal=True
+This checks repetition only, not reference accuracy. Logit values differ.

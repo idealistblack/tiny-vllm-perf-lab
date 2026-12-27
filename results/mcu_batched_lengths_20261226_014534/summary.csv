@@ -1,0 +1,6 @@
+L,B,M,N,K,batch,layer_zero_based,first_layer,warmup_rounds,kernel_filter,skip,count,target_kernels_observed,grid,block,duration_us,compute_pct,L1_throughput_pct,L2_throughput_pct,status,notes
+32,1,64,32,32,32,1,false,0,regex:gemm,75,2,1,"1 2 32","16 16 1",40.79,74.75,37.76,,complete,"Target plus following output projection captured; application replay passes 0 1 2; no warning/error in final log"
+64,1,64,64,64,32,1,false,0,regex:gemm,75,2,1,"2 2 32","16 16 1",62.1,82.69,42.35,,complete,"Target plus following output projection captured; application replay passes 0 1 2; no warning/error in final log"
+128,1,64,128,128,32,1,false,0,regex:gemm,75,2,1,"4 2 32","16 16 1",126.78,88.24,46.07,,complete,"Target plus following output projection captured; application replay passes 0 1 2; no warning/error in final log"
+256,1,64,256,256,32,1,false,0,regex:gemm,75,2,1,"8 2 32","16 16 1",454.93,89.90,47.16,,complete,"Target plus following output projection captured; application replay passes 0 1 2; no warning/error in final log"
+512,1,64,512,512,32,1,false,0,regex:gemm,75,2,1,"16 2 32","16 16 1",1650,88.44,46.59,,complete,"Duration converted from rounded MCU display 1.65 ms; target plus following output projection captured; application replay passes 0 1 2"
