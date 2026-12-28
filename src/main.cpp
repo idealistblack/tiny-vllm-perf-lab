@@ -1,6 +1,7 @@
 #include <iostream>
 #include <numeric>
 #include <fstream>
+#include <cstring>
 #include "musa_compat.h"
 #include <queue>
 #include <algorithm>
@@ -146,41 +147,55 @@ int loadWeights(Weights &weights, const std::string &model_dir)
 }
 
 // TODO: clean up this mess lol XD (I mean, the arguments list is so long, but maybe that's unavoidable, I don't know yet)
-void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int &prompt_len, std::vector<bool> &is_slot_free, int slot, int *gpu_input_tokens, mt_bfloat16 *input_embeddings, Weights &weights, mt_bfloat16 *hidden_state, mt_bfloat16 *rms_norms, mt_bfloat16 *&q_proj, mt_bfloat16 *buf_2048_1, mublasHandle_t cublas_handle, float &q_proj_alpha, float &q_proj_beta, float &k_proj_alpha, float &k_proj_beta, float &v_proj_alpha, float &v_proj_beta, mt_bfloat16 *prefill_attn_scores, float &attn_alpha, float &attn_beta, mt_bfloat16 *&attn_scores_v, float &attn_scores_v_alpha, float &attn_scores_v_beta, mt_bfloat16 *&o_proj, mt_bfloat16 *buf_2048_2, float &o_proj_alpha, float &o_proj_beta, float &gate_alpha, float &gate_beta, mt_bfloat16 *gate, float &up_alpha, float &up_beta, mt_bfloat16 *up, mt_bfloat16 *&down, float &down_alpha, float &down_beta, float &embed_alpha, float &embed_beta, mt_bfloat16 *embed_proj, std::vector<mt_bfloat16> &embed_proj_cpu, std::vector<std::vector<int>> &generated_tokens, std::vector<int> &last_generated_tokens, std::vector<int> &current_prompt_len, __mt_bfloat16 *k_proj_temp_buf, __mt_bfloat16 *v_proj_temp_buf, std::vector<int> &block_table, int *block_table_gpu, std::vector<int> &free_blocks, __mt_bfloat16 *kv_cache)
+void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int &prompt_len, std::vector<bool> &is_slot_free, int slot, int *gpu_input_tokens, mt_bfloat16 *input_embeddings, Weights &weights, mt_bfloat16 *hidden_state, mt_bfloat16 *rms_norms, mt_bfloat16 *&q_proj, mt_bfloat16 *buf_2048_1, mublasHandle_t cublas_handle, float &q_proj_alpha, float &q_proj_beta, float &k_proj_alpha, float &k_proj_beta, float &v_proj_alpha, float &v_proj_beta, mt_bfloat16 *prefill_attn_scores, float &attn_alpha, float &attn_beta, mt_bfloat16 *&attn_scores_v, float &attn_scores_v_alpha, float &attn_scores_v_beta, mt_bfloat16 *&o_proj, mt_bfloat16 *buf_2048_2, float &o_proj_alpha, float &o_proj_beta, float &gate_alpha, float &gate_beta, mt_bfloat16 *gate, float &up_alpha, float &up_beta, mt_bfloat16 *up, mt_bfloat16 *&down, float &down_alpha, float &down_beta, float &embed_alpha, float &embed_beta, mt_bfloat16 *embed_proj, mt_bfloat16 *embed_proj_cpu, std::vector<std::vector<int>> &generated_tokens, std::vector<int> &last_generated_tokens, std::vector<int> &current_prompt_len, __mt_bfloat16 *k_proj_temp_buf, __mt_bfloat16 *v_proj_temp_buf, std::vector<int> &block_table, int *block_table_gpu, std::vector<int> &free_blocks, __mt_bfloat16 *kv_cache, int *prompt_tokens_pinned, int *block_table_pinned, const void **v_ptrs_pinned, const void **p_ptrs_pinned, void **o_ptrs_pinned, const void **v_ptrs_gpu, const void **p_ptrs_gpu, void **o_ptrs_gpu, bool &block_table_dirty, musaStream_t stream)
 {
     prompt = queue.front();
     prompt_len = prompt.size();
     queue.pop();
     is_slot_free[slot] = false;
 
-    musaMemcpy(gpu_input_tokens, prompt.data(), prompt_len * sizeof(int), musaMemcpyHostToDevice);
+    std::memcpy(prompt_tokens_pinned, prompt.data(), prompt_len * sizeof(int));
+    musaMemcpyAsync(gpu_input_tokens, prompt_tokens_pinned, prompt_len * sizeof(int), musaMemcpyHostToDevice, stream);
     embeddingGather(gpu_input_tokens, input_embeddings, weights.embed_tokens, prompt_len);
 
-    musaMemcpy(hidden_state,
-               input_embeddings,
-               prompt_len * EMBEDDING_LENGTH * sizeof(__mt_bfloat16),
-               musaMemcpyDeviceToDevice);
+    musaMemcpyAsync(hidden_state,
+                    input_embeddings,
+                    prompt_len * EMBEDDING_LENGTH * sizeof(__mt_bfloat16),
+                    musaMemcpyDeviceToDevice,
+                    stream);
+
+    // 一次性为所有层分配本 prompt 所需 KV 块，避免在层循环内分配与同步 block table。
+    const int num_blocks_needed = (prompt_len + BLOCK_SIZE - 1) / BLOCK_SIZE;
+    for (int layer = 0; layer < N_LAYERS; ++layer)
+    {
+        for (int block_idx = 0; block_idx < num_blocks_needed; ++block_idx)
+        {
+            int &entry = block_table[slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + block_idx];
+            assert(entry == -1 && "block must be -1 during prefill - what happened?");
+            entry = free_blocks.back();
+            free_blocks.pop_back();
+            block_table_dirty = true;
+        }
+    }
+    if (block_table_dirty)
+    {
+        std::memcpy(block_table_pinned, block_table.data(), block_table.size() * sizeof(int));
+        musaMemcpyAsync(block_table_gpu, block_table_pinned, block_table.size() * sizeof(int), musaMemcpyHostToDevice, stream);
+        block_table_dirty = false;
+    }
+
     // 指针数组在各层间复用；各头共享只读 V，输出区域互不重叠。
     const size_t ptr_bytes = NUM_Q_HEADS * sizeof(void *);
-    const void *v_ptrs[NUM_Q_HEADS];
-    const void *p_ptrs[NUM_Q_HEADS];
-    void *o_ptrs[NUM_Q_HEADS];
-    const void **v_ptrs_gpu;
-    const void **p_ptrs_gpu;
-    void **o_ptrs_gpu;
-    musaMalloc(&v_ptrs_gpu, ptr_bytes);
-    musaMalloc(&p_ptrs_gpu, ptr_bytes);
-    musaMalloc(&o_ptrs_gpu, ptr_bytes);
     for (int i = 0; i < NUM_Q_HEADS; ++i)
     {
         const int v_head_idx = i / GQA_ATTN_SCORES_TO_V_RATIO;
-        v_ptrs[i] = v_proj_temp_buf + v_head_idx * HEAD_DIM;
-        p_ptrs[i] = prefill_attn_scores + static_cast<size_t>(i) * prompt_len * prompt_len;
-        o_ptrs[i] = buf_2048_1 + i * HEAD_DIM;
+        v_ptrs_pinned[i] = v_proj_temp_buf + v_head_idx * HEAD_DIM;
+        p_ptrs_pinned[i] = prefill_attn_scores + static_cast<size_t>(i) * prompt_len * prompt_len;
+        o_ptrs_pinned[i] = buf_2048_1 + i * HEAD_DIM;
     }
-    musaMemcpy(v_ptrs_gpu, v_ptrs, ptr_bytes, musaMemcpyHostToDevice);
-    musaMemcpy(p_ptrs_gpu, p_ptrs, ptr_bytes, musaMemcpyHostToDevice);
-    musaMemcpy(o_ptrs_gpu, o_ptrs, ptr_bytes, musaMemcpyHostToDevice);
+    musaMemcpyAsync(const_cast<void **>(v_ptrs_gpu), v_ptrs_pinned, ptr_bytes, musaMemcpyHostToDevice, stream);
+    musaMemcpyAsync(const_cast<void **>(p_ptrs_gpu), p_ptrs_pinned, ptr_bytes, musaMemcpyHostToDevice, stream);
+    musaMemcpyAsync((void *)o_ptrs_gpu, o_ptrs_pinned, ptr_bytes, musaMemcpyHostToDevice, stream);
 
     for (int layer = 0; layer < N_LAYERS; ++layer)
     {
@@ -265,48 +280,8 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int 
         rope(q_proj, prompt_len, EMBEDDING_LENGTH);
         rope(k_proj_temp_buf, prompt_len, KV_DIM);
 
-        // PagedAttention - scatter K and V into blocks
-        // slot - index within batch
-        // layer - index of layer
-        // ceil(prompt_len/BLOCK_SIZE) = number of blocks needed to allocate in block table
-        for (int token_idx = 0; token_idx < prompt_len; token_idx += BLOCK_SIZE)
-        {
-            int num_tokens_to_copy = prompt_len - token_idx;
-            if (num_tokens_to_copy > BLOCK_SIZE)
-            {
-                num_tokens_to_copy = BLOCK_SIZE;
-            }
-            // read index of physical block from logical block_table
-            // if -1, then need to allocate the new block
-            // pop from free_blocks
-            // write its value to block_table on the same position we read from
-            // compute address of this block table in kv_cache
-            // write tokens to it
-            int block_idx = token_idx / BLOCK_SIZE;
-            int block = block_table[slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + block_idx];
-            if (block == -1)
-            {
-                int physical_block_idx = free_blocks.back();
-                free_blocks.pop_back();
-                block = physical_block_idx;
-                block_table[slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + block_idx] = block;
-            }
-            else
-            {
-                assert(false && "block must be -1 during prefill - what happened?");
-                // probably in prefill this doesn't make a lot of sense? but will matter in decode
-            }
-
-            // store K
-            __mt_bfloat16 *k_cache_ptr = (__mt_bfloat16 *)((char *)kv_cache + block * BLOCK_BYTES);
-            __mt_bfloat16 *k_proj_ptr = k_proj_temp_buf + token_idx * KV_DIM;
-            musaMemcpy(k_cache_ptr, k_proj_ptr, num_tokens_to_copy * KV_DIM * sizeof(__mt_bfloat16), musaMemcpyDeviceToDevice);
-
-            // store V
-            __mt_bfloat16 *v_cache_ptr = (__mt_bfloat16 *)((char *)kv_cache + block * BLOCK_BYTES + V_OFFSET);
-            __mt_bfloat16 *v_proj_ptr = v_proj_temp_buf + token_idx * KV_DIM;
-            musaMemcpy(v_cache_ptr, v_proj_ptr, num_tokens_to_copy * KV_DIM * sizeof(__mt_bfloat16), musaMemcpyDeviceToDevice);
-        }
+        // PagedAttention - scatter K and V into blocks on device
+        kvScatterPrefill(kv_cache, k_proj_temp_buf, v_proj_temp_buf, block_table_gpu, slot, layer, prompt_len);
 
         // attention scores
         // per head, 64 elements each
@@ -539,11 +514,8 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int 
                                                MUBLAS_COMPUTE_32F,
                                                MUBLAS_GEMM_DEFAULT);
 
-    musaMemcpy(embed_proj_cpu.data(), embed_proj, sizeof(__mt_bfloat16) * prompt_len * VOCAB_SIZE, musaMemcpyDeviceToHost);
-    // 上面的同步回传已等待各层计算完成，此时可以释放批量指针数组。
-    musaFree(v_ptrs_gpu);
-    musaFree(p_ptrs_gpu);
-    musaFree(o_ptrs_gpu);
+    musaMemcpyAsync(embed_proj_cpu, embed_proj, sizeof(__mt_bfloat16) * prompt_len * VOCAB_SIZE, musaMemcpyDeviceToHost, stream);
+    musaStreamSynchronize(stream);
     // argmax to get the output token
     // TODO: write a proper kernel for it
     // for now just a simple CPU function
@@ -563,10 +535,6 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int 
     generated_tokens[slot].push_back(max_token_idx);
     last_generated_tokens[slot] = max_token_idx;
     current_prompt_len[slot] = prompt_len;
-
-    // synchronize state of block_table with block_table_gpu
-    // TODO: do it more clever and not copy full table unnecessarily
-    musaMemcpy(block_table_gpu, block_table.data(), MAX_SEQUENCES * N_LAYERS * MAX_BLOCKS_PER_SEQ * sizeof(int), musaMemcpyHostToDevice);
 }
 
 int main(int argc, char *argv[])
@@ -599,6 +567,19 @@ int main(int argc, char *argv[])
         std::cerr << "cuBLAS init failed, status: " << status << "\n";
         return 1;
     }
+    musaStream_t stream;
+    if (musaStreamCreateWithFlags(&stream, musaStreamNonBlocking) != musaSuccess)
+    {
+        std::cerr << "MUSA stream create failed\n";
+        return 1;
+    }
+    set_kernel_stream(stream);
+    status = mublasSetStream(cublas_handle, stream);
+    if (status != MUBLAS_STATUS_SUCCESS)
+    {
+        std::cerr << "mublasSetStream failed, status: " << status << "\n";
+        return 1;
+    }
 
     Weights weights{};
     if (loadWeights(weights, model_dir) != 0)
@@ -617,6 +598,9 @@ int main(int argc, char *argv[])
     std::vector<int> block_table(MAX_SEQUENCES * N_LAYERS * MAX_BLOCKS_PER_SEQ, -1);
     int *block_table_gpu;
     musaMalloc(&block_table_gpu, MAX_SEQUENCES * N_LAYERS * MAX_BLOCKS_PER_SEQ * sizeof(int));
+    int *block_table_pinned;
+    musaMallocHost((void **)&block_table_pinned, MAX_SEQUENCES * N_LAYERS * MAX_BLOCKS_PER_SEQ * sizeof(int));
+    bool block_table_dirty = false;
 
     // BATCH
     std::vector<bool> is_slot_free(BATCH_SIZE, true); // set to false when slot taken, set to true when free
@@ -631,7 +615,7 @@ int main(int argc, char *argv[])
                 block_table[i] = -1;
             }
         }
-        musaMemcpy(block_table_gpu, block_table.data(), block_table.size() * sizeof(int), musaMemcpyHostToDevice);
+        block_table_dirty = true;
     };
 
     std::vector<std::vector<int>> generated_tokens(BATCH_SIZE);
@@ -646,12 +630,20 @@ int main(int argc, char *argv[])
     musaMalloc(&gpu_active_slots, BATCH_SIZE * sizeof(int));
     int *gpu_seq_lens;
     musaMalloc(&gpu_seq_lens, BATCH_SIZE * sizeof(int));
+    int *active_slots_pinned;
+    musaMallocHost((void **)&active_slots_pinned, BATCH_SIZE * sizeof(int));
+    int *active_tokens_pinned;
+    musaMallocHost((void **)&active_tokens_pinned, BATCH_SIZE * sizeof(int));
+    int *seq_lens_pinned;
+    musaMallocHost((void **)&seq_lens_pinned, BATCH_SIZE * sizeof(int));
 
     // TODO: recalculate input_tokens_size and prompt_lengths always when there is a change to prompt_under_prefill
     // TODO: right now I handle input manually, it's the least interesting part, will come back to it when continuous batching and pagedattn works
 
     std::vector<int> prompt;
     int prompt_len;
+    int *prompt_tokens_pinned;
+    musaMallocHost((void **)&prompt_tokens_pinned, MAX_PROMPT_LEN * sizeof(int));
     int *gpu_input_tokens;
     musaMalloc(&gpu_input_tokens, MAX_PROMPT_LEN * sizeof(int));
     __mt_bfloat16 *input_embeddings;
@@ -716,8 +708,8 @@ int main(int argc, char *argv[])
     float embed_alpha = 1.0f;
     float embed_beta = 0.0f;
 
-    std::vector<__mt_bfloat16> embed_proj_cpu;
-    embed_proj_cpu.resize(MAX_BUFFER_SIZE * VOCAB_SIZE);
+    mt_bfloat16 *embed_proj_cpu;
+    musaMallocHost((void **)&embed_proj_cpu, sizeof(__mt_bfloat16) * MAX_BUFFER_SIZE * VOCAB_SIZE);
     // decode-only allocation
     int *gpu_last_tokens;
     musaMalloc(&gpu_last_tokens, BATCH_SIZE * sizeof(int));
@@ -734,13 +726,31 @@ int main(int argc, char *argv[])
     float *attention_partials;
     musaMalloc(&attention_partials, BATCH_SIZE * NUM_Q_HEADS * ATTENTION_KV_SPLITS * ATTENTION_PARTIAL_SIZE * sizeof(float));
 
+    // prefill batched GEMM 指针数组常驻分配。
+    const size_t ptr_bytes = NUM_Q_HEADS * sizeof(void *);
+    const void **v_ptrs_gpu;
+    const void **p_ptrs_gpu;
+    void **o_ptrs_gpu;
+    musaMalloc((void **)&v_ptrs_gpu, ptr_bytes);
+    musaMalloc((void **)&p_ptrs_gpu, ptr_bytes);
+    musaMalloc((void **)&o_ptrs_gpu, ptr_bytes);
+    const void **v_ptrs_pinned;
+    const void **p_ptrs_pinned;
+    void **o_ptrs_pinned;
+    musaMallocHost((void **)&v_ptrs_pinned, ptr_bytes);
+    musaMallocHost((void **)&p_ptrs_pinned, ptr_bytes);
+    musaMallocHost((void **)&o_ptrs_pinned, ptr_bytes);
+
+    // decode Graph 缓存，按 (num_active_slots, splits) 分桶懒捕获。
+    musaGraphExec_t decode_graphs[BATCH_SIZE + 1][2] = {};
+
     for (int slot = 0; slot < is_slot_free.size() && !queue.empty(); ++slot)
     {
         if (!is_slot_free[slot])
         {
             continue; // slot taken, skip
         }
-        prefill(prompt, queue, prompt_len, is_slot_free, slot, gpu_input_tokens, input_embeddings, weights, hidden_state, rms_norms, q_proj, buf_2048_1, cublas_handle, q_proj_alpha, q_proj_beta, k_proj_alpha, k_proj_beta, v_proj_alpha, v_proj_beta, prefill_attn_scores, attn_alpha, attn_beta, attn_scores_v, attn_scores_v_alpha, attn_scores_v_beta, o_proj, buf_2048_2, o_proj_alpha, o_proj_beta, gate_alpha, gate_beta, gate, up_alpha, up_beta, up, down, down_alpha, down_beta, embed_alpha, embed_beta, embed_proj, embed_proj_cpu, generated_tokens, last_generated_tokens, current_prompt_len, k_proj_temp_buf, v_proj_temp_buf, block_table, block_table_gpu, free_blocks, kv_cache);
+        prefill(prompt, queue, prompt_len, is_slot_free, slot, gpu_input_tokens, input_embeddings, weights, hidden_state, rms_norms, q_proj, buf_2048_1, cublas_handle, q_proj_alpha, q_proj_beta, k_proj_alpha, k_proj_beta, v_proj_alpha, v_proj_beta, prefill_attn_scores, attn_alpha, attn_beta, attn_scores_v, attn_scores_v_alpha, attn_scores_v_beta, o_proj, buf_2048_2, o_proj_alpha, o_proj_beta, gate_alpha, gate_beta, gate, up_alpha, up_beta, up, down, down_alpha, down_beta, embed_alpha, embed_beta, embed_proj, embed_proj_cpu, generated_tokens, last_generated_tokens, current_prompt_len, k_proj_temp_buf, v_proj_temp_buf, block_table, block_table_gpu, free_blocks, kv_cache, prompt_tokens_pinned, block_table_pinned, v_ptrs_pinned, p_ptrs_pinned, o_ptrs_pinned, v_ptrs_gpu, p_ptrs_gpu, o_ptrs_gpu, block_table_dirty, stream);
 
         // // after prefill:
         // int first_token = -1; // TODO just a stub
@@ -772,7 +782,7 @@ int main(int argc, char *argv[])
                     continue;
                 }
                 generated_tokens[slot].clear();
-                prefill(prompt, queue, prompt_len, is_slot_free, slot, gpu_input_tokens, input_embeddings, weights, hidden_state, rms_norms, q_proj, buf_2048_1, cublas_handle, q_proj_alpha, q_proj_beta, k_proj_alpha, k_proj_beta, v_proj_alpha, v_proj_beta, prefill_attn_scores, attn_alpha, attn_beta, attn_scores_v, attn_scores_v_alpha, attn_scores_v_beta, o_proj, buf_2048_2, o_proj_alpha, o_proj_beta, gate_alpha, gate_beta, gate, up_alpha, up_beta, up, down, down_alpha, down_beta, embed_alpha, embed_beta, embed_proj, embed_proj_cpu, generated_tokens, last_generated_tokens, current_prompt_len, k_proj_temp_buf, v_proj_temp_buf, block_table, block_table_gpu, free_blocks, kv_cache);
+                prefill(prompt, queue, prompt_len, is_slot_free, slot, gpu_input_tokens, input_embeddings, weights, hidden_state, rms_norms, q_proj, buf_2048_1, cublas_handle, q_proj_alpha, q_proj_beta, k_proj_alpha, k_proj_beta, v_proj_alpha, v_proj_beta, prefill_attn_scores, attn_alpha, attn_beta, attn_scores_v, attn_scores_v_alpha, attn_scores_v_beta, o_proj, buf_2048_2, o_proj_alpha, o_proj_beta, gate_alpha, gate_beta, gate, up_alpha, up_beta, up, down, down_alpha, down_beta, embed_alpha, embed_beta, embed_proj, embed_proj_cpu, generated_tokens, last_generated_tokens, current_prompt_len, k_proj_temp_buf, v_proj_temp_buf, block_table, block_table_gpu, free_blocks, kv_cache, prompt_tokens_pinned, block_table_pinned, v_ptrs_pinned, p_ptrs_pinned, o_ptrs_pinned, v_ptrs_gpu, p_ptrs_gpu, o_ptrs_gpu, block_table_dirty, stream);
             }
             if (std::find(eos_ids.begin(), eos_ids.end(), last_generated_tokens[slot]) != eos_ids.end())
             {
@@ -792,258 +802,301 @@ int main(int argc, char *argv[])
             continue;
         }
 
-        // copy useful data to gpu
-        musaMemcpy(gpu_last_tokens, active_tokens.data(), num_active_slots * sizeof(int), musaMemcpyHostToDevice);
-        musaMemcpy(gpu_active_slots, active_slots.data(), num_active_slots * sizeof(int), musaMemcpyHostToDevice);
-        int max_seq_len = 0;
-        std::vector<int> seq_lens(num_active_slots);
+        // 将 KV 块分配提到层循环外，仅在本轮确实分配新块时更新 block table。
         for (int slot = 0; slot < num_active_slots; ++slot)
         {
             int active_slot = active_slots[slot];
-            seq_lens[slot] = current_prompt_len[active_slot] + 1;
-            max_seq_len = std::max(max_seq_len, seq_lens[slot]);
-        }
-        musaMemcpy(gpu_seq_lens, seq_lens.data(), seq_lens.size() * sizeof(int), musaMemcpyHostToDevice);
-
-        embeddingGatherDecode(gpu_last_tokens, num_active_slots, hidden_state, weights.embed_tokens);
-        for (int layer = 0; layer < N_LAYERS; ++layer)
-        {
-            rmsNorm(hidden_state, rms_norms, weights.input_layernorm[layer], num_active_slots);
-            q_proj = buf_2048_1;
-            // q proj (num_prompts, 2048)
-            mublasGemmEx(cublas_handle,
-                         MUBLAS_OP_T,
-                         MUBLAS_OP_N,
-                         EMBEDDING_LENGTH, // m
-                         num_active_slots, // n
-                         EMBEDDING_LENGTH, // k
-                         &q_proj_alpha,
-                         weights.w_q[layer], // A
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH, // lda
-                         rms_norms,        // B
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH, // ldb
-                         &q_proj_beta,
-                         q_proj, // C
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH, // ldc
-                         MUBLAS_COMPUTE_32F,
-                         MUBLAS_GEMM_DEFAULT);
-            // k proj (1, 512), writing output to next position in current layer's K cache
-            // K proj = rms_norms (num_prompt, 2048) * W_k (512, 2048)
-            // W_k is actually stored as 512, 2048 (out features, in features)
-            // so that's why we need to transpose it
-            // all the data is stored in row major and cublas reads it as column major
-            // so all the data appears as transposed
-            // so data actually apppears as (2048, num_prompt) * (2048, 512)
-            // the output of matmul will also be produced as transposed, so we can say that
-            // in our mental model we talk about K_proj^T
-            // and to get K_proj^T we can do transposition trick and write the cublas call as
-            // W_k^T * rms_nroms
-            // so we end up with: K_proj^T = W_k^T (512, 2048) * rms_norms (2048, num_prompt)
-            // result dim is K_proj^T = (512, num_prompt)
-            // but it's transposed, so in fact we get correct output dimension (num_prompt, 512)
-            // it was great for num_prompt=1, but the problem is that prompts have different length
-            // that's why we have vector of current_prompt_len, but also we can't write to K_proj
-            // directly, so I write to temp buffer kv_proj_batched_buffer and the scatter
-            // output to K_proj in a loop
-            mublasGemmEx(cublas_handle,
-                         MUBLAS_OP_T,
-                         MUBLAS_OP_N,
-                         KV_DIM,           // m = 512
-                         num_active_slots, // n = num prompts
-                         EMBEDDING_LENGTH, // k = 2048
-                         &k_proj_alpha,
-                         weights.w_k[layer], // A
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH, // lda 2048, because W_k is in memory as 512, 2048
-                         // so the gap between subsequent elements is 2048
-                         rms_norms, // B
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH, // ldb, same reason for rms_norms
-                         &k_proj_beta,
-                         k_proj_batched_buffer, // TODO C
-                         MUSA_R_16BF,
-                         KV_DIM, // ldc = 512
-                         MUBLAS_COMPUTE_32F,
-                         MUBLAS_GEMM_DEFAULT);
-
-            // same
-            mublasGemmEx(cublas_handle,
-                         MUBLAS_OP_T,
-                         MUBLAS_OP_N,
-                         KV_DIM,
-                         num_active_slots,
-                         EMBEDDING_LENGTH,
-                         &v_proj_alpha,
-                         weights.w_v[layer],
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         rms_norms,
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         &v_proj_beta,
-                         v_proj_batched_buffer,
-                         MUSA_R_16BF,
-                         KV_DIM,
-                         MUBLAS_COMPUTE_32F,
-                         MUBLAS_GEMM_DEFAULT);
-
-            for (int slot = 0; slot < num_active_slots; ++slot)
+            int position = current_prompt_len[active_slot];
+            if (position % BLOCK_SIZE == 0)
             {
-                int active_slot = active_slots[slot];
-                ropeDecode(q_proj + slot * EMBEDDING_LENGTH,
-                           k_proj_batched_buffer + slot * KV_DIM,
-                           current_prompt_len[active_slot]);
-            }
-
-            // PagedAttn scatter k and v from a temp buffer, like in the prefill
-            for (int slot = 0; slot < num_active_slots; ++slot)
-            {
-                int active_slot = active_slots[slot];
-                int seq_len = current_prompt_len[active_slot]; // + generated tokens?
-                int logical_block_idx = seq_len / BLOCK_SIZE;
-                int token_in_block_idx = seq_len % BLOCK_SIZE;
-                int block = block_table[active_slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + logical_block_idx];
-                if (token_in_block_idx == 0)
+                int logical_block_idx = position / BLOCK_SIZE;
+                for (int layer = 0; layer < N_LAYERS; ++layer)
                 {
-                    int physical_block_idx = free_blocks.back();
-                    free_blocks.pop_back();
-                    block = physical_block_idx;
-                    block_table[active_slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + logical_block_idx] = block;
+                    int &entry = block_table[active_slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + logical_block_idx];
+                    if (entry == -1)
+                    {
+                        entry = free_blocks.back();
+                        free_blocks.pop_back();
+                        block_table_dirty = true;
+                    }
                 }
-                __mt_bfloat16 *k_cache_ptr = (__mt_bfloat16 *)((char *)kv_cache + block * BLOCK_BYTES + token_in_block_idx * KV_DIM * sizeof(__mt_bfloat16));
-                __mt_bfloat16 *k_proj_ptr = k_proj_batched_buffer + slot * KV_DIM;
-                musaMemcpy(k_cache_ptr, k_proj_ptr, KV_DIM * sizeof(__mt_bfloat16), musaMemcpyDeviceToDevice);
-
-                __mt_bfloat16 *v_cache_ptr = (__mt_bfloat16 *)((char *)kv_cache + block * BLOCK_BYTES + V_OFFSET + token_in_block_idx * KV_DIM * sizeof(__mt_bfloat16));
-                __mt_bfloat16 *v_proj_ptr = v_proj_batched_buffer + slot * KV_DIM;
-                musaMemcpy(v_cache_ptr, v_proj_ptr, KV_DIM * sizeof(__mt_bfloat16), musaMemcpyDeviceToDevice);
             }
-
-            // synchronize block table on cpu with block table on gpu (for attention)
-            musaMemcpy(block_table_gpu, block_table.data(), MAX_SEQUENCES * N_LAYERS * MAX_BLOCKS_PER_SEQ * sizeof(int), musaMemcpyHostToDevice);
-
-            pagedAttention(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, buf_2048_1, attention_partials, max_seq_len);
-
-            o_proj = buf_2048_2;
-            // (1, 2048) * (2048, 2048) -> (1, 2048)
-            mublasGemmEx(cublas_handle,
-                         MUBLAS_OP_T,
-                         MUBLAS_OP_N,
-                         EMBEDDING_LENGTH, // m
-                         num_active_slots, // n
-                         EMBEDDING_LENGTH, // k
-                         &o_proj_alpha,
-                         weights.w_o[layer],
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         buf_2048_1,
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         &o_proj_beta,
-                         o_proj,
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         MUBLAS_COMPUTE_32F,
-                         MUBLAS_GEMM_DEFAULT);
-
-            residualAdd(hidden_state, o_proj, num_active_slots);
-
-            rmsNorm(hidden_state, rms_norms, weights.post_attn_layernorms[layer], num_active_slots);
-
-            // MLP
-            mublasGemmEx(cublas_handle,
-                         MUBLAS_OP_T,
-                         MUBLAS_OP_N,
-                         HIDDEN_DIM,       // m
-                         num_active_slots, // n
-                         EMBEDDING_LENGTH, // k
-                         &gate_alpha,
-                         weights.mlp_gate_proj[layer],
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         rms_norms,
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         &gate_beta,
-                         gate,
-                         MUSA_R_16BF,
-                         HIDDEN_DIM,
-                         MUBLAS_COMPUTE_32F,
-                         MUBLAS_GEMM_DEFAULT);
-
-            // (1, 2048) * (2048, 8192) -> (1, 8192)
-            mublasGemmEx(cublas_handle,
-                         MUBLAS_OP_T,
-                         MUBLAS_OP_N,
-                         HIDDEN_DIM,       // m
-                         num_active_slots, // n
-                         EMBEDDING_LENGTH, // k
-                         &up_alpha,
-                         weights.mlp_up_proj[layer],
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         rms_norms,
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         &up_beta,
-                         up,
-                         MUSA_R_16BF,
-                         HIDDEN_DIM,
-                         MUBLAS_COMPUTE_32F,
-                         MUBLAS_GEMM_DEFAULT);
-
-            silu(gate, up, num_active_slots);
-
-            down = buf_2048_2;
-            mublasGemmEx(cublas_handle,
-                         MUBLAS_OP_T,
-                         MUBLAS_OP_N,
-                         EMBEDDING_LENGTH, // m
-                         num_active_slots, // n
-                         HIDDEN_DIM,       // k
-                         &down_alpha,
-                         weights.mlp_down_proj[layer],
-                         MUSA_R_16BF,
-                         HIDDEN_DIM,
-                         gate,
-                         MUSA_R_16BF,
-                         HIDDEN_DIM,
-                         &down_beta,
-                         down,
-                         MUSA_R_16BF,
-                         EMBEDDING_LENGTH,
-                         MUBLAS_COMPUTE_32F,
-                         MUBLAS_GEMM_DEFAULT);
-
-            residualAdd(hidden_state, down, num_active_slots);
         }
 
-        rmsNorm(hidden_state, rms_norms, weights.norm, num_active_slots);
+        // copy useful data to gpu (pinned + async on compute stream)
+        std::memcpy(active_tokens_pinned, active_tokens.data(), num_active_slots * sizeof(int));
+        musaMemcpyAsync(gpu_last_tokens, active_tokens_pinned, num_active_slots * sizeof(int), musaMemcpyHostToDevice, stream);
+        std::memcpy(active_slots_pinned, active_slots.data(), num_active_slots * sizeof(int));
+        musaMemcpyAsync(gpu_active_slots, active_slots_pinned, num_active_slots * sizeof(int), musaMemcpyHostToDevice, stream);
+        int max_seq_len = 0;
+        for (int slot = 0; slot < num_active_slots; ++slot)
+        {
+            int active_slot = active_slots[slot];
+            seq_lens_pinned[slot] = current_prompt_len[active_slot] + 1;
+            max_seq_len = std::max(max_seq_len, seq_lens_pinned[slot]);
+        }
+        musaMemcpyAsync(gpu_seq_lens, seq_lens_pinned, num_active_slots * sizeof(int), musaMemcpyHostToDevice, stream);
+        // Graph 分桶键之一：不同 splits 对应不同的 pagedAttention 拓扑。
+        const int attn_splits = max_seq_len <= 64 ? 1 : ATTENTION_KV_SPLITS;
 
-        mublasGemmEx(cublas_handle,
-                     MUBLAS_OP_T,
-                     MUBLAS_OP_N,
-                     VOCAB_SIZE,       // m
-                     num_active_slots, // n
-                     EMBEDDING_LENGTH, // k
-                     &embed_alpha,
-                     weights.embed_tokens,
-                     MUSA_R_16BF,
-                     EMBEDDING_LENGTH,
-                     rms_norms,
-                     MUSA_R_16BF,
-                     EMBEDDING_LENGTH,
-                     &embed_beta,
-                     embed_proj,
-                     MUSA_R_16BF,
-                     VOCAB_SIZE,
-                     MUBLAS_COMPUTE_32F,
-                     MUBLAS_GEMM_DEFAULT);
+        if (block_table_dirty)
+        {
+            std::memcpy(block_table_pinned, block_table.data(), block_table.size() * sizeof(int));
+            musaMemcpyAsync(block_table_gpu, block_table_pinned, block_table.size() * sizeof(int), musaMemcpyHostToDevice, stream);
+            block_table_dirty = false;
+        }
 
-        musaMemcpy(embed_proj_cpu.data(), embed_proj, sizeof(__mt_bfloat16) * num_active_slots * VOCAB_SIZE, musaMemcpyDeviceToHost);
+        const int split_bucket = attn_splits == 1 ? 0 : 1;
+        musaGraphExec_t &graph_exec = decode_graphs[num_active_slots][split_bucket];
+        if (graph_exec == nullptr)
+        {
+            // 首次遇到该分桶：先等本轮的 pinned 状态更新完成，再仅录制计算段。
+            musaStreamSynchronize(stream);
+            musaError_t err = musaStreamBeginCapture(stream, musaStreamCaptureModeGlobal);
+            if (err != musaSuccess)
+            {
+                std::cerr << "musaStreamBeginCapture failed: " << err << "\n";
+                return 1;
+            }
+            embeddingGatherDecode(gpu_last_tokens, num_active_slots, hidden_state, weights.embed_tokens);
+                for (int layer = 0; layer < N_LAYERS; ++layer)
+                {
+                    rmsNorm(hidden_state, rms_norms, weights.input_layernorm[layer], num_active_slots);
+                    q_proj = buf_2048_1;
+                    // q proj (num_prompts, 2048)
+                    mublasGemmEx(cublas_handle,
+                                 MUBLAS_OP_T,
+                                 MUBLAS_OP_N,
+                                 EMBEDDING_LENGTH, // m
+                                 num_active_slots, // n
+                                 EMBEDDING_LENGTH, // k
+                                 &q_proj_alpha,
+                                 weights.w_q[layer], // A
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH, // lda
+                                 rms_norms,        // B
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH, // ldb
+                                 &q_proj_beta,
+                                 q_proj, // C
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH, // ldc
+                                 MUBLAS_COMPUTE_32F,
+                                 MUBLAS_GEMM_DEFAULT);
+                    // k proj (1, 512), writing output to next position in current layer's K cache
+                    // K proj = rms_norms (num_prompt, 2048) * W_k (512, 2048)
+                    // W_k is actually stored as 512, 2048 (out features, in features)
+                    // so that's why we need to transpose it
+                    // all the data is stored in row major and cublas reads it as column major
+                    // so all the data appears as transposed
+                    // so data actually apppears as (2048, num_prompt) * (2048, 512)
+                    // the output of matmul will also be produced as transposed, so we can say that
+                    // in our mental model we talk about K_proj^T
+                    // and to get K_proj^T we can do transposition trick and write the cublas call as
+                    // W_k^T * rms_nroms
+                    // so we end up with: K_proj^T = W_k^T (512, 2048) * rms_norms (2048, num_prompt)
+                    // result dim is K_proj^T = (512, num_prompt)
+                    // but it's transposed, so in fact we get correct output dimension (num_prompt, 512)
+                    // it was great for num_prompt=1, but the problem is that prompts have different length
+                    // that's why we have vector of current_prompt_len, but also we can't write to K_proj
+                    // directly, so I write to temp buffer kv_proj_batched_buffer and the scatter
+                    // output to K_proj in a loop
+                    mublasGemmEx(cublas_handle,
+                                 MUBLAS_OP_T,
+                                 MUBLAS_OP_N,
+                                 KV_DIM,           // m = 512
+                                 num_active_slots, // n = num prompts
+                                 EMBEDDING_LENGTH, // k = 2048
+                                 &k_proj_alpha,
+                                 weights.w_k[layer], // A
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH, // lda 2048, because W_k is in memory as 512, 2048
+                                 // so the gap between subsequent elements is 2048
+                                 rms_norms, // B
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH, // ldb, same reason for rms_norms
+                                 &k_proj_beta,
+                                 k_proj_batched_buffer, // TODO C
+                                 MUSA_R_16BF,
+                                 KV_DIM, // ldc = 512
+                                 MUBLAS_COMPUTE_32F,
+                                 MUBLAS_GEMM_DEFAULT);
+
+                    // same
+                    mublasGemmEx(cublas_handle,
+                                 MUBLAS_OP_T,
+                                 MUBLAS_OP_N,
+                                 KV_DIM,
+                                 num_active_slots,
+                                 EMBEDDING_LENGTH,
+                                 &v_proj_alpha,
+                                 weights.w_v[layer],
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 rms_norms,
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 &v_proj_beta,
+                                 v_proj_batched_buffer,
+                                 MUSA_R_16BF,
+                                 KV_DIM,
+                                 MUBLAS_COMPUTE_32F,
+                                 MUBLAS_GEMM_DEFAULT);
+
+                    ropeDecode(q_proj, k_proj_batched_buffer, gpu_seq_lens, num_active_slots);
+
+                    // PagedAttn scatter k and v from a temp buffer on device
+                    kvScatterDecode(kv_cache, k_proj_batched_buffer, v_proj_batched_buffer, block_table_gpu, gpu_active_slots, gpu_seq_lens, layer, num_active_slots);
+
+                    pagedAttention(layer, num_active_slots, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, buf_2048_1, attention_partials, attn_splits);
+
+                    o_proj = buf_2048_2;
+                    // (1, 2048) * (2048, 2048) -> (1, 2048)
+                    mublasGemmEx(cublas_handle,
+                                 MUBLAS_OP_T,
+                                 MUBLAS_OP_N,
+                                 EMBEDDING_LENGTH, // m
+                                 num_active_slots, // n
+                                 EMBEDDING_LENGTH, // k
+                                 &o_proj_alpha,
+                                 weights.w_o[layer],
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 buf_2048_1,
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 &o_proj_beta,
+                                 o_proj,
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 MUBLAS_COMPUTE_32F,
+                                 MUBLAS_GEMM_DEFAULT);
+
+                    residualAdd(hidden_state, o_proj, num_active_slots);
+
+                    rmsNorm(hidden_state, rms_norms, weights.post_attn_layernorms[layer], num_active_slots);
+
+                    // MLP
+                    mublasGemmEx(cublas_handle,
+                                 MUBLAS_OP_T,
+                                 MUBLAS_OP_N,
+                                 HIDDEN_DIM,       // m
+                                 num_active_slots, // n
+                                 EMBEDDING_LENGTH, // k
+                                 &gate_alpha,
+                                 weights.mlp_gate_proj[layer],
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 rms_norms,
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 &gate_beta,
+                                 gate,
+                                 MUSA_R_16BF,
+                                 HIDDEN_DIM,
+                                 MUBLAS_COMPUTE_32F,
+                                 MUBLAS_GEMM_DEFAULT);
+
+                    // (1, 2048) * (2048, 8192) -> (1, 8192)
+                    mublasGemmEx(cublas_handle,
+                                 MUBLAS_OP_T,
+                                 MUBLAS_OP_N,
+                                 HIDDEN_DIM,       // m
+                                 num_active_slots, // n
+                                 EMBEDDING_LENGTH, // k
+                                 &up_alpha,
+                                 weights.mlp_up_proj[layer],
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 rms_norms,
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 &up_beta,
+                                 up,
+                                 MUSA_R_16BF,
+                                 HIDDEN_DIM,
+                                 MUBLAS_COMPUTE_32F,
+                                 MUBLAS_GEMM_DEFAULT);
+
+                    silu(gate, up, num_active_slots);
+
+                    down = buf_2048_2;
+                    mublasGemmEx(cublas_handle,
+                                 MUBLAS_OP_T,
+                                 MUBLAS_OP_N,
+                                 EMBEDDING_LENGTH, // m
+                                 num_active_slots, // n
+                                 HIDDEN_DIM,       // k
+                                 &down_alpha,
+                                 weights.mlp_down_proj[layer],
+                                 MUSA_R_16BF,
+                                 HIDDEN_DIM,
+                                 gate,
+                                 MUSA_R_16BF,
+                                 HIDDEN_DIM,
+                                 &down_beta,
+                                 down,
+                                 MUSA_R_16BF,
+                                 EMBEDDING_LENGTH,
+                                 MUBLAS_COMPUTE_32F,
+                                 MUBLAS_GEMM_DEFAULT);
+
+                    residualAdd(hidden_state, down, num_active_slots);
+                }
+
+                rmsNorm(hidden_state, rms_norms, weights.norm, num_active_slots);
+
+                mublasGemmEx(cublas_handle,
+                             MUBLAS_OP_T,
+                             MUBLAS_OP_N,
+                             VOCAB_SIZE,       // m
+                             num_active_slots, // n
+                             EMBEDDING_LENGTH, // k
+                             &embed_alpha,
+                             weights.embed_tokens,
+                             MUSA_R_16BF,
+                             EMBEDDING_LENGTH,
+                             rms_norms,
+                             MUSA_R_16BF,
+                             EMBEDDING_LENGTH,
+                             &embed_beta,
+                             embed_proj,
+                             MUSA_R_16BF,
+                             VOCAB_SIZE,
+                             MUBLAS_COMPUTE_32F,
+                             MUBLAS_GEMM_DEFAULT);
+
+            musaGraph_t graph = nullptr;
+            err = musaStreamEndCapture(stream, &graph);
+            if (err != musaSuccess)
+            {
+                std::cerr << "musaStreamEndCapture failed: " << err << "\n";
+                return 1;
+            }
+            err = musaGraphInstantiate(&graph_exec, graph, 0);
+            if (err != musaSuccess)
+            {
+                std::cerr << "musaGraphInstantiate failed: " << err << "\n";
+                musaGraphDestroy(graph);
+                return 1;
+            }
+            err = musaGraphDestroy(graph);
+            if (err != musaSuccess)
+            {
+                std::cerr << "musaGraphDestroy failed: " << err << "\n";
+                return 1;
+            }
+        }
+
+        musaError_t launch_err = musaGraphLaunch(graph_exec, stream);
+        if (launch_err != musaSuccess)
+        {
+            std::cerr << "musaGraphLaunch failed: " << launch_err << "\n";
+            return 1;
+        }
+
+        musaMemcpyAsync(embed_proj_cpu, embed_proj, sizeof(__mt_bfloat16) * num_active_slots * VOCAB_SIZE, musaMemcpyDeviceToHost, stream);
+        musaStreamSynchronize(stream);
 
         float max_token = 0.0;
         int max_token_idx = 0;

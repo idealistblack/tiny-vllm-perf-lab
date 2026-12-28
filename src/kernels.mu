@@ -23,6 +23,13 @@ float *d_inv_freq = nullptr;
 float *d_cos_table = nullptr; // [max_seq_len, head_dim]
 float *d_sin_table = nullptr; // [max_seq_len, head_dim]
 
+static musaStream_t g_compute_stream = nullptr;
+
+void set_kernel_stream(musaStream_t stream)
+{
+    g_compute_stream = stream;
+}
+
 // prefill / shared
 
 // gpu_input_tokens - N tokens
@@ -42,7 +49,7 @@ __global__ void embeddingGatherKernel(int *gpu_input_tokens, __mt_bfloat16 *gpu_
 void embeddingGather(int *gpu_input_tokens, __mt_bfloat16 *gpu_input_embeds, __mt_bfloat16 *embed_tokens, int num_input_tokens)
 {
     // even though embedding is 2048, I can only dispatch 1024 because it's max threads per block on my gpu
-    embeddingGatherKernel<<<num_input_tokens, 1024>>>(gpu_input_tokens, gpu_input_embeds, embed_tokens, num_input_tokens);
+    embeddingGatherKernel<<<num_input_tokens, 1024, 0, g_compute_stream>>>(gpu_input_tokens, gpu_input_embeds, embed_tokens, num_input_tokens);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -90,7 +97,7 @@ __global__ void rmsNormKernel(__mt_bfloat16 *input, __mt_bfloat16 *output, __mt_
 // (N, 2048) -> (N, 2048)
 void rmsNorm(__mt_bfloat16 *input, __mt_bfloat16 *output, __mt_bfloat16 *norm_weights, int num_tokens)
 {
-    rmsNormKernel<<<num_tokens, RMS_THREADS>>>(input, output, norm_weights);
+    rmsNormKernel<<<num_tokens, RMS_THREADS, 0, g_compute_stream>>>(input, output, norm_weights);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -193,7 +200,7 @@ void rope(__mt_bfloat16 *input, int num_tokens, int proj_dim)
         return;
     }
 
-    ropeKernel_llama3<<<num_tokens, num_threads>>>(
+    ropeKernel_llama3<<<num_tokens, num_threads, 0, g_compute_stream>>>(
         input, num_tokens, proj_dim, HEAD_DIM, d_cos_table, d_sin_table);
 
 #ifdef DEBUG
@@ -229,7 +236,7 @@ void causalMask(__mt_bfloat16 *input, int num_tokens)
         return;
     }
 
-    causalMaskKernel<<<num_tokens * NUM_Q_HEADS, num_tokens>>>(input, num_tokens);
+    causalMaskKernel<<<num_tokens * NUM_Q_HEADS, num_tokens, 0, g_compute_stream>>>(input, num_tokens);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -288,7 +295,7 @@ void softmax(__mt_bfloat16 *input, int num_tokens)
         return;
     }
 
-    softmaxKernel<<<num_tokens * NUM_Q_HEADS, num_tokens>>>(input, num_tokens);
+    softmaxKernel<<<num_tokens * NUM_Q_HEADS, num_tokens, 0, g_compute_stream>>>(input, num_tokens);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -308,7 +315,7 @@ __global__ void residualKernel(__mt_bfloat16 *input, __mt_bfloat16 *input_embeds
 // (num_tok, 2048) + (num_tok, 2048) -> (num_tok, 2048)
 void residualAdd(__mt_bfloat16 *input, __mt_bfloat16 *input_embeds, int num_tokens)
 {
-    residualKernel<<<num_tokens, 1024>>>(input, input_embeds);
+    residualKernel<<<num_tokens, 1024, 0, g_compute_stream>>>(input, input_embeds);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -330,7 +337,7 @@ __global__ void siluKernel(__mt_bfloat16 *a, __mt_bfloat16 *b)
 // in-place, overwriting a
 void silu(__mt_bfloat16 *a, __mt_bfloat16 *b, int num_tokens)
 {
-    siluKernel<<<num_tokens, 1024>>>(a, b);
+    siluKernel<<<num_tokens, 1024, 0, g_compute_stream>>>(a, b);
 }
 
 // decode
@@ -348,7 +355,7 @@ __global__ void embeddingGatherKernelDecode(int *gpu_last_tokens, int num_tokens
 void embeddingGatherDecode(int *gpu_last_tokens, int num_tokens, __mt_bfloat16 *output, __mt_bfloat16 *embed_tokens)
 {
     // even though embedding is 2048, I can only dispatch 1024 because it's max threads per block on my gpu
-    embeddingGatherKernelDecode<<<num_tokens, 1024>>>(gpu_last_tokens, num_tokens, output, embed_tokens);
+    embeddingGatherKernelDecode<<<num_tokens, 1024, 0, g_compute_stream>>>(gpu_last_tokens, num_tokens, output, embed_tokens);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -358,11 +365,15 @@ void embeddingGatherDecode(int *gpu_last_tokens, int num_tokens, __mt_bfloat16 *
 #endif
 }
 
-__global__ void ropeKernelDecode(__mt_bfloat16 *q, __mt_bfloat16 *k, int position_in_sequence,
+__global__ void ropeKernelDecode(__mt_bfloat16 *q_proj, __mt_bfloat16 *k_proj, const int *gpu_seq_lens,
                                  const float *cos_table, const float *sin_table)
 {
-    __mt_bfloat16 *input = blockIdx.x == 0 ? q : k;
-    int proj_dim = blockIdx.x == 0 ? EMBEDDING_LENGTH : KV_DIM;
+    const int is_k = blockIdx.x;
+    const int active_slot = blockIdx.y;
+    __mt_bfloat16 *input = is_k ? (k_proj + active_slot * KV_DIM)
+                                : (q_proj + active_slot * EMBEDDING_LENGTH);
+    const int proj_dim = is_k ? KV_DIM : EMBEDDING_LENGTH;
+    const int position_in_sequence = gpu_seq_lens[active_slot] - 1;
     if (threadIdx.x < proj_dim / 2)
     {
         int half_dim = HEAD_DIM / 2;
@@ -380,13 +391,13 @@ __global__ void ropeKernelDecode(__mt_bfloat16 *q, __mt_bfloat16 *k, int positio
     }
 }
 
-// 同一请求的 Q/K 分别由两个 block 处理，每个 block 使用 1024 个线程。
-void ropeDecode(__mt_bfloat16 *q, __mt_bfloat16 *k, int position_in_sequence)
+// 每个活跃槽的 Q/K 分别由两个 block 处理，位置从设备端 seq_lens 读取。
+void ropeDecode(__mt_bfloat16 *q_proj, __mt_bfloat16 *k_proj, const int *gpu_seq_lens, int num_active_slots)
 {
     static_assert(EMBEDDING_LENGTH / 2 <= 1024 && KV_DIM / 2 <= 1024,
                   "RoPE projection exceeds 1024 pairs");
-    ropeKernelDecode<<<2, 1024>>>(q, k, position_in_sequence,
-                                 d_cos_table, d_sin_table);
+    ropeKernelDecode<<<dim3(2, num_active_slots), 1024, 0, g_compute_stream>>>(
+        q_proj, k_proj, gpu_seq_lens, d_cos_table, d_sin_table);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -394,6 +405,61 @@ void ropeDecode(__mt_bfloat16 *q, __mt_bfloat16 *k, int position_in_sequence)
         std::cout << "CUDA last error: " << musaGetLastError() << std::endl;
     }
 #endif
+}
+
+constexpr int KV_SCATTER_BYTES = KV_DIM * sizeof(__mt_bfloat16);
+constexpr int KV_SCATTER_THREADS = KV_SCATTER_BYTES / sizeof(uint4);
+static_assert(KV_SCATTER_BYTES % sizeof(uint4) == 0 && KV_SCATTER_THREADS <= 1024,
+              "KV scatter layout must be copyable with 16-byte vectors");
+
+__global__ void kvScatterPrefillKernel(__mt_bfloat16 *kv_cache, const __mt_bfloat16 *k_proj, const __mt_bfloat16 *v_proj,
+                                       const int *block_table_gpu, int slot, int layer, int num_tokens)
+{
+    const int token_idx = blockIdx.x;
+    const int is_v = blockIdx.y;
+    if (token_idx >= num_tokens)
+        return;
+    const int logical_block = token_idx / BLOCK_SIZE;
+    const int token_in_block = token_idx % BLOCK_SIZE;
+    const int physical_block = block_table_gpu[slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + logical_block];
+    char *block_base = reinterpret_cast<char *>(kv_cache) +
+                       static_cast<size_t>(physical_block) * BLOCK_BYTES + (is_v ? V_OFFSET : 0);
+    uint4 *dst = reinterpret_cast<uint4 *>(block_base + static_cast<size_t>(token_in_block) * KV_SCATTER_BYTES);
+    const uint4 *src = reinterpret_cast<const uint4 *>(
+        (is_v ? v_proj : k_proj) + static_cast<size_t>(token_idx) * KV_DIM);
+    dst[threadIdx.x] = src[threadIdx.x];
+}
+
+__global__ void kvScatterDecodeKernel(__mt_bfloat16 *kv_cache, const __mt_bfloat16 *k_proj, const __mt_bfloat16 *v_proj,
+                                      const int *block_table_gpu, const int *gpu_active_slots, const int *gpu_seq_lens, int layer)
+{
+    const int active_slot_idx = blockIdx.x;
+    const int is_v = blockIdx.y;
+    const int slot = gpu_active_slots[active_slot_idx];
+    const int position = gpu_seq_lens[active_slot_idx] - 1;
+    const int logical_block = position / BLOCK_SIZE;
+    const int token_in_block = position % BLOCK_SIZE;
+    const int physical_block = block_table_gpu[slot * N_LAYERS * MAX_BLOCKS_PER_SEQ + layer * MAX_BLOCKS_PER_SEQ + logical_block];
+    char *block_base = reinterpret_cast<char *>(kv_cache) +
+                       static_cast<size_t>(physical_block) * BLOCK_BYTES + (is_v ? V_OFFSET : 0);
+    uint4 *dst = reinterpret_cast<uint4 *>(block_base + static_cast<size_t>(token_in_block) * KV_SCATTER_BYTES);
+    const uint4 *src = reinterpret_cast<const uint4 *>(
+        (is_v ? v_proj : k_proj) + static_cast<size_t>(active_slot_idx) * KV_DIM);
+    dst[threadIdx.x] = src[threadIdx.x];
+}
+
+void kvScatterPrefill(__mt_bfloat16 *kv_cache, const __mt_bfloat16 *k_proj, const __mt_bfloat16 *v_proj,
+                      const int *block_table_gpu, int slot, int layer, int num_tokens)
+{
+    kvScatterPrefillKernel<<<dim3(num_tokens, 2), KV_SCATTER_THREADS, 0, g_compute_stream>>>(
+        kv_cache, k_proj, v_proj, block_table_gpu, slot, layer, num_tokens);
+}
+
+void kvScatterDecode(__mt_bfloat16 *kv_cache, const __mt_bfloat16 *k_proj, const __mt_bfloat16 *v_proj,
+                     const int *block_table_gpu, const int *gpu_active_slots, const int *gpu_seq_lens, int layer, int num_active_slots)
+{
+    kvScatterDecodeKernel<<<dim3(num_active_slots, 2), KV_SCATTER_THREADS, 0, g_compute_stream>>>(
+        kv_cache, k_proj, v_proj, block_table_gpu, gpu_active_slots, gpu_seq_lens, layer);
 }
 
 // seq_len increases by 1 with every new token
@@ -442,7 +508,7 @@ void softmaxDecode(__mt_bfloat16 *input, int seq_len)
         return;
     }
 
-    softmaxKernelDecode<<<NUM_Q_HEADS, seq_len>>>(input, seq_len);
+    softmaxKernelDecode<<<NUM_Q_HEADS, seq_len, 0, g_compute_stream>>>(input, seq_len);
 #ifdef DEBUG
     musaError error = musaGetLastError();
     if (error != musaError::musaSuccess)
@@ -646,11 +712,10 @@ __global__ void pagedAttentionReduceKernel(const float *partials, __mt_bfloat16 
     output[head * HEAD_DIM + lane + 32] = acc1 / merged_d;
 }
 
-void pagedAttention(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __mt_bfloat16 *output, float *partials, int max_seq_len)
+void pagedAttention(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt_bfloat16 *kv_cache, int *block_table_gpu, int *gpu_seq_lens, int *gpu_active_slots, __mt_bfloat16 *output, float *partials, int splits)
 {
     static_assert(ATTENTION_PARTIAL_SIZE == HEAD_DIM + 2, "Attention partial layout mismatch");
-    const int splits = max_seq_len <= 64 ? 1 : ATTENTION_KV_SPLITS;
-    pagedAttentionKernel<<<dim3(num_active_slots, NUM_Q_HEADS, splits), 128>>>(layer, output, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, partials);
+    pagedAttentionKernel<<<dim3(num_active_slots, NUM_Q_HEADS, splits), 128, 0, g_compute_stream>>>(layer, output, q_proj, kv_cache, block_table_gpu, gpu_seq_lens, gpu_active_slots, partials);
     if (splits == 1) return;
-    pagedAttentionReduceKernel<<<dim3(num_active_slots, NUM_Q_HEADS), 32>>>(partials, output);
+    pagedAttentionReduceKernel<<<dim3(num_active_slots, NUM_Q_HEADS), 32, 0, g_compute_stream>>>(partials, output);
 }
