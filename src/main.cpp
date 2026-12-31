@@ -322,9 +322,11 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int 
                                                             MUBLAS_GEMM_DEFAULT);
         }
 
-        causalMask(prefill_attn_scores, prompt_len);
+        //causalMask(prefill_attn_scores, prompt_len);
 
-        softmax(prefill_attn_scores, prompt_len);
+        //softmax(prefill_attn_scores, prompt_len);
+
+        causalMaskSoftmax(prefill_attn_scores, prompt_len);
 
         // attn scores * V
         // (32, num_tok, num_tok) * (num_tok, 512)
@@ -384,9 +386,11 @@ void prefill(std::vector<int> &prompt, std::queue<std::vector<int>> &queue, int 
                                                     MUBLAS_GEMM_DEFAULT);
 
         // (num_tok, 2048) + (num_tok, 2048) -> (num_tok, 2048)
-        residualAdd(hidden_state, o_proj, prompt_len);
+        //residualAdd(hidden_state, o_proj, prompt_len);
         // post attention RMS Norm
-        rmsNorm(hidden_state, rms_norms, weights.post_attn_layernorms[layer], prompt_len);
+        //rmsNorm(hidden_state, rms_norms, weights.post_attn_layernorms[layer], prompt_len);
+
+        residualAddRmsNorm(hidden_state, o_proj, rms_norms, weights.post_attn_layernorms[layer], prompt_len);
 
         // SwiGLU time - just MLP + SiLU
         // gate = hidden_state (rms-normed) * mlp_gate_proj ^ T
@@ -972,9 +976,11 @@ int main(int argc, char *argv[])
                                  MUBLAS_COMPUTE_32F,
                                  MUBLAS_GEMM_DEFAULT);
 
-                    residualAdd(hidden_state, o_proj, num_active_slots);
+                    //residualAdd(hidden_state, o_proj, num_active_slots);
 
-                    rmsNorm(hidden_state, rms_norms, weights.post_attn_layernorms[layer], num_active_slots);
+                    //rmsNorm(hidden_state, rms_norms, weights.post_attn_layernorms[layer], num_active_slots);
+
+                    residualAddRmsNorm(hidden_state, o_proj, rms_norms, weights.post_attn_layernorms[layer], num_active_slots);
 
                     // MLP
                     mublasGemmEx(cublas_handle,

@@ -14,12 +14,14 @@ void set_kernel_stream(musaStream_t stream);
 // prefill
 void embeddingGather(int *gpu_input_tokens, __mt_bfloat16 *gpu_input_embeds, __mt_bfloat16 *embed_tokens, int num_input_tokens);
 void rmsNorm(__mt_bfloat16 *input, __mt_bfloat16 *output, mt_bfloat16 *norm_weights, int num_tokens);
+void residualAddRmsNorm(__mt_bfloat16 *hidden_state, const __mt_bfloat16 *residual, __mt_bfloat16 *output, const __mt_bfloat16 *norm_weights, int num_tokens);
 void init_rope_frequencies(int head_dim, int max_seq_len, float rope_theta);
 void free_rope_frequencies(void);
 void rope(__mt_bfloat16 *input, int num_tokens, int proj_dim);
 void causalMask(__mt_bfloat16 *input, int num_tokens);
 void softmax(__mt_bfloat16 *input, int num_tokens);
 void residualAdd(__mt_bfloat16 *input, __mt_bfloat16 *input_embeds, int num_tokens);
+void causalMaskSoftmax(__mt_bfloat16 *input, int num_tokens);
 void silu(__mt_bfloat16 *a, __mt_bfloat16 *b, int num_tokens);
 
 // decode

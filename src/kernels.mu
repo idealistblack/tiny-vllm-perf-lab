@@ -719,3 +719,134 @@ void pagedAttention(int layer, int num_active_slots, __mt_bfloat16 *q_proj, __mt
     if (splits == 1) return;
     pagedAttentionReduceKernel<<<dim3(num_active_slots, NUM_Q_HEADS), 32, 0, g_compute_stream>>>(partials, output);
 }
+
+__global__ void residualAddRmsNormKernel(__mt_bfloat16 *hidden_state, const __mt_bfloat16 *residual, __mt_bfloat16 *output, const __mt_bfloat16 *norm_weights)
+{
+    constexpr int threads = RMS_THREADS;
+    constexpr int count = EMBEDDING_LENGTH / threads;
+
+    __shared__ float sums[threads / 32];
+
+    const int t = threadIdx.x;
+    const int idx = blockIdx.x * EMBEDDING_LENGTH + t;
+
+    float values[count];
+    float sum = 0.0f;
+
+#pragma unroll
+    for (int i = 0; i < count; ++i)
+    {
+        const int offset = idx + i * threads;
+        __mt_bfloat16 added = hidden_state[offset] + residual[offset];
+
+        hidden_state[offset] = added;
+        values[i] = (float)added;
+        sum += values[i] * values[i];
+    }
+
+#pragma unroll
+    for (int step = 1; step < 32; step *= 2)
+        sum += __shfl_down_sync(WARP_FULL_MASK, sum, step);
+
+    if (t % 32 == 0)
+        sums[t / 32] = sum;
+
+    __syncthreads();
+
+    if (t < 32)
+    {
+        sum = t < threads / 32 ? sums[t] : 0.0f;
+
+#pragma unroll
+        for (int step = 1; step < threads / 32; step *= 2)
+            sum += __shfl_down_sync(WARP_FULL_MASK, sum, step);
+
+        if (t == 0)
+            sums[0] = rsqrtf(sum / 2048.0f + 1.0e-5f);
+    }
+
+    __syncthreads();
+
+#pragma unroll
+    for (int i = 0; i < count; ++i)
+    {
+        output[idx + i * threads] = (__mt_bfloat16)(
+            (values[i] * sums[0]) *
+            (float)norm_weights[t + i * threads]);
+    }
+}
+
+void residualAddRmsNorm(__mt_bfloat16 *hidden_state, const __mt_bfloat16 *residual, __mt_bfloat16 *output, const __mt_bfloat16 *norm_weights, int num_tokens)
+{
+    if (num_tokens <= 0)
+        return;
+
+    residualAddRmsNormKernel<<<num_tokens, RMS_THREADS, 0, g_compute_stream>>>(hidden_state, residual, output, norm_weights);
+
+#ifdef DEBUG
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
+    {
+        std::cout << "MUSA kernel launch error: " << error << std::endl;
+    }
+#endif
+}
+
+__global__ void causalMaskSoftmaxKernel(__mt_bfloat16 *input, int num_tokens)
+{
+    __shared__ float m[1024];
+    __shared__ float d[1024];
+
+    const int column = threadIdx.x;
+    const int row = blockIdx.x % num_tokens;
+    const int workIndex = blockIdx.x * num_tokens + column;
+    float token = -HUGE_VALF;
+    if (column <= row)
+        token = (float)input[workIndex];
+
+    m[column] = token;
+    d[column] = token == -HUGE_VALF ? 0.0f : 1.0f;
+    __syncthreads();
+
+    for (int i = 1; i < num_tokens; i *= 2)
+    {
+        if (column % (i * 2) == 0 && column + i < num_tokens)
+        {
+            float m_a = m[column];
+            float d_a = d[column];
+            float m_b = m[column + i];
+            float d_b = d[column + i];
+            float m_new = fmaxf(m_a, m_b);
+            float d_new = (d_a > 0.0f ? d_a * expf(m_a - m_new) : 0.0f) +
+                          (d_b > 0.0f ? d_b * expf(m_b - m_new) : 0.0f);
+
+            m[column] = m_new;
+            d[column] = d_new;
+        }
+        __syncthreads();
+    }
+
+    input[workIndex] = (__mt_bfloat16)((d[0] > 0.0f && token != -HUGE_VALF)
+                                          ? expf(token - m[0]) / d[0]
+                                          : 0.0f);
+}
+
+void causalMaskSoftmax(__mt_bfloat16 *input, int num_tokens)
+{
+    if (num_tokens <= 0)
+        return;
+    if (num_tokens > 1024)
+    {
+        std::cout << "Can't launch more than 1024 threads per block, Causal mask softmax kernel not launched";
+        return;
+    }
+
+    causalMaskSoftmaxKernel<<<num_tokens * NUM_Q_HEADS, num_tokens, 0, g_compute_stream>>>>(input, num_tokens);
+#ifdef DEBUG
+    musaError error = musaGetLastError();
+    if (error != musaError::musaSuccess)
+    {
+        std::cout << "MUSA kernel launch error: " << error << std::endl;
+    }
+#endif
+}
